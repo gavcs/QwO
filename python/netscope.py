@@ -415,3 +415,85 @@ def summary(ledger_path: Path | str | None) -> str:
     if refused:
         out.append("refused " + ", ".join(f"{h} ({n})" for h, n in refused.items()))
     return "; ".join(out)
+
+
+# ---- a proxy of its own, for a background job ------------------------------------------------
+#
+#     python3 netscope.py serve --unix SOCKET --ledger FILE [--log FILE] --owner PID --pidfile FILE
+#                               -- HOST...
+#
+# A job outlives the code runner that started it (Codex ends its servers between messages), so its
+# proxy can't live in that code runner: it is a process of its own. It ends once the job's helper
+# (whose pid is written to --pidfile once it has started) is gone, or QwO (--owner) is, or no helper
+# was written within a minute; then it adds its ledger to --log (the chat's).
+
+def _alive(pid: int) -> bool:
+    """Whether `pid` is running: there, and not a zombie (one that has ended and waits for its parent
+    to collect it, which a signal still reaches)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        import subprocess
+        state = subprocess.run(["/bin/ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True,
+                               timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return bool(state) and not state.startswith("Z")
+
+
+def serve_main(argv) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="netscope.py serve")
+    ap.add_argument("--unix", required=True)
+    ap.add_argument("--ledger", required=True)
+    ap.add_argument("--log", default="")
+    ap.add_argument("--owner", type=int, default=0)
+    ap.add_argument("--pidfile", required=True)
+    ap.add_argument("hosts", nargs="+")
+    a = ap.parse_args(argv)
+    proxy = start(Scope.parse(a.hosts), a.ledger, unix_path=a.unix, tcp=False)
+    started = time.monotonic()
+    helper = 0
+    try:
+        while True:
+            time.sleep(0.5)
+            if a.owner and not _alive(a.owner):
+                break
+            if not helper:
+                try:
+                    helper = int(Path(a.pidfile).read_text().strip() or 0)
+                except (OSError, ValueError):
+                    helper = 0
+                if not helper and time.monotonic() - started > 60:
+                    break
+                if not helper and time.monotonic() - started > 5 and not os.path.exists(a.pidfile):
+                    break                               # (its job never started, or has been cleaned up)
+            elif not _alive(helper):
+                break
+    finally:
+        proxy.stop(wait=1.0)
+        try:
+            os.rmdir(os.path.dirname(a.unix))       # its folder (made for it), if nothing else is there
+        except OSError:
+            pass
+        if a.log:
+            try:
+                text = Path(a.ledger).read_text(encoding="utf-8")
+                if text:
+                    Path(a.log).parent.mkdir(parents=True, exist_ok=True)
+                    with open(a.log, "a", encoding="utf-8") as f:
+                        f.write(text)
+            except OSError:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:2] == ["serve"]:
+        sys.exit(serve_main(sys.argv[2:]))
+    sys.exit("usage: netscope.py serve --unix SOCKET --ledger FILE [--log FILE] --owner PID --pidfile FILE HOST...")

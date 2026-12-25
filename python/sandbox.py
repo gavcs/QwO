@@ -444,6 +444,7 @@ class Job:
     closer: contextlib.ExitStack | None = None    # its network scope's proxy, stopped when it ends
     held: "_Scoped | None" = None
     display: str = ""                              # its virtual display's socket on this Mac (display jobs)
+    hosts: list = field(default_factory=list)      # its network scope (a proxy of its own: netscope.py serve)
 
 
 def _job_status(job: Job, state: str, **more) -> None:
@@ -451,6 +452,8 @@ def _job_status(job: Job, state: str, **more) -> None:
             "started": job.started, "timeout": job.timeout, "pid": job.proc.pid, **more}
     if job.display and state == "running":
         info["display"] = job.display
+    if job.hosts:
+        info["hosts"] = list(job.hosts)
     tmp = job.status.with_name(job.status.name + ".tmp")
     tmp.write_text(json.dumps(info), encoding="utf-8")
     os.replace(tmp, job.status)
@@ -502,10 +505,33 @@ def start_job(job_id: str, command: str, workspace: str, jobs_dir: str, *, box: 
         where = tempfile.mkdtemp(prefix="qwo-d-")
         shown = str(Path(where) / "display.sock")
         extra["display"] = shown
+    proxy_proc = None
     if scope is not None:
-        closer = contextlib.ExitStack()
-        held = closer.enter_context(scoped_proxy(scope, unix=True, network_log=network_log))
-        extra = {"proxy": held.proxy}
+        # A proxy of its own (netscope.py serve): the job outlives this code runner.
+        where = tempfile.mkdtemp(prefix="qwo-net-")
+        sock = str(Path(where) / "proxy.sock")
+        pidfile = jobs / f"{job_id}.helper.pid"
+        pidfile.unlink(missing_ok=True)
+        (jobs / f"{job_id}.net.jsonl").unlink(missing_ok=True)
+        try:
+            proxy_proc = subprocess.Popen(
+                [sys.executable, "-I", str(Path(__file__).with_name("netscope.py")), "serve", "--unix", sock,
+                 "--ledger", str(jobs / f"{job_id}.net.jsonl"), "--log", network_log, "--owner",
+                 str(owner_pid or os.getpid()), "--pidfile", str(pidfile), "--", *scope.texts()],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True, cwd=where)
+        except OSError as e:
+            shutil.rmtree(where, ignore_errors=True)
+            return None, f"could not start its network proxy: {e}"
+        for _ in range(60):
+            if os.path.exists(sock) or proxy_proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        if not os.path.exists(sock):
+            proxy_proc.kill()
+            shutil.rmtree(where, ignore_errors=True)
+            return None, "its network proxy didn't start"
+        extra["proxy"] = netscope.Proxy(scope, jobs / f"{job_id}.net.jsonl", unix_path=sock)
     if owner_pid and BACKENDS[use].id == "apple":
         extra["owner_pid"] = owner_pid
     cmd, more, name, why = BACKENDS[use].job_command(
@@ -515,6 +541,8 @@ def start_job(job_id: str, command: str, workspace: str, jobs_dir: str, *, box: 
         script.unlink(missing_ok=True)
         if closer:
             closer.close()
+        if proxy_proc is not None:
+            proxy_proc.kill()
         if shown:
             shutil.rmtree(Path(shown).parent, ignore_errors=True)
         return None, why
@@ -526,9 +554,16 @@ def start_job(job_id: str, command: str, workspace: str, jobs_dir: str, *, box: 
     except OSError as e:
         if closer:
             closer.close()
+        if proxy_proc is not None:
+            proxy_proc.kill()
         return None, f"could not start it: {e}"
+    if proxy_proc is not None:
+        # The proxy ends once this helper has (or QwO has); finish_job removes the file after it.
+        with contextlib.suppress(OSError):
+            (jobs / f"{job_id}.helper.pid").write_text(str(proc.pid))
     job = Job(job_id, command, proc, out, jobs / f"{job_id}.json", time.time(), timeout,
-              kind(backend, shell, system, arch), cleanup, name, closer=closer, held=held, display=shown)
+              kind(backend, shell, system, arch), cleanup, name, closer=closer, held=held, display=shown,
+              hosts=scope.texts() if scope is not None else [])
     _job_status(job, "running")
     return job, ""
 
@@ -559,13 +594,8 @@ class _Adopted:
         self.returncode = None
 
     def poll(self):
-        if self.returncode is None:
-            try:
-                os.kill(self.pid, 0)
-            except ProcessLookupError:
-                self.returncode = 0
-            except PermissionError:
-                pass
+        if self.returncode is None and not netscope._alive(self.pid):   # (a zombie has ended too)
+            self.returncode = 0
         return self.returncode
 
     def wait(self, timeout=None):
@@ -575,6 +605,16 @@ class _Adopted:
                 raise subprocess.TimeoutExpired(str(self.pid), timeout)
             time.sleep(0.2)
         return self.returncode
+
+
+def _proxy_running(jobs: Path, job_id: str) -> bool:
+    """Whether a job's own proxy (netscope.py serve) is still there: its helper's pid file goes
+    with the job's cleanup, so this looks at the processes."""
+    try:
+        out = subprocess.run(["/bin/ps", "-A", "-o", "command"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any("netscope.py serve" in line and f"{job_id}.net.jsonl" in line for line in out.splitlines())
 
 
 def adopt_job(jobs_dir: str, job_id: str) -> Job | None:
@@ -591,7 +631,7 @@ def adopt_job(jobs_dir: str, job_id: str) -> Job | None:
     return Job(job_id, str(info.get("command", "")), _Adopted(pid), jobs / f"{job_id}.out", jobs / f"{job_id}.json",
                float(info.get("started") or time.time()), float(info.get("timeout") or JOB_TIMEOUT),
                str(info.get("sandbox", "")), [jobs / f"{job_id}.ext4", jobs / f"{job_id}.vm.json"],
-               display=str(info.get("display", "")))
+               display=str(info.get("display", "")), hosts=[str(h) for h in info.get("hosts") or []])
 
 
 def finish_job(job: Job) -> dict:
@@ -623,6 +663,17 @@ def finish_job(job: Job) -> dict:
         job.closer.close()
         job.closer = None
         more["network"] = (job.held.summary if job.held else "") or "it reached nothing"
+    ledger = job.status.parent / f"{job.id}.net.jsonl"
+    if job.hosts:
+        # A proxy of its own: it ends within a second of the helper; then where the job went.
+        for _ in range(60):
+            if not _proxy_running(job.status.parent, job.id):
+                break
+            time.sleep(0.1)
+        more["network"] = netscope.summary(ledger) or "it reached nothing"
+        for f in (ledger, job.status.parent / f"{job.id}.helper.pid"):
+            with contextlib.suppress(OSError):
+                f.unlink()
     _job_status(job, state, **more)
     return dict(more, state=state)
 

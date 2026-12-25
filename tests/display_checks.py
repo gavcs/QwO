@@ -139,6 +139,28 @@ if job:
     check(not Path(job.display).parent.exists() and "display" not in json.loads(Path(job.status).read_text()),
           "...which goes when the job ends")
 check(sandbox.adopt_job(str(jobs), "job-app") is None, "...and no code runner takes over a job that has ended")
+# A job with a network scope: its proxy is a process of its own (it outlives the code runner), which
+# ends once the job does; a later code runner's finish says where it went.
+owner = subprocess.Popen(["/bin/sleep", "60"])
+scoped, why = sandbox.start_job("job-net", "sleep 2", str(ws), str(jobs), backend="apple", hosts=["pypi.org"],
+                                owner_pid=owner.pid, display=True, timeout=30)
+args = []
+for _ in range(100):
+    calls = [json.loads(x) for x in open(TMP / "fake_vm" / "calls.jsonl")] if (TMP / "fake_vm" / "calls.jsonl").exists() else []
+    args = next((c for c in reversed(calls) if c[:1] == ["run"] and any("job-net" in x for x in c)), [])
+    if args:
+        break
+    time.sleep(0.05)
+own_proxy = scoped is not None and sandbox._proxy_running(jobs, "job-net")
+check(own_proxy and "--socket" in args and "--socket-out" in args and "--network" not in args,
+      "a job with a network scope gets a proxy of its own, and a GUI program keeps its screen with it")
+if scoped:
+    done = sandbox.finish_job(sandbox.adopt_job(str(jobs), "job-net") or scoped)
+    gone = not sandbox._proxy_running(jobs, "job-net")
+    check(gone and done.get("network") == "it reached nothing" and not (jobs / "job-net.net.jsonl").exists(),
+          "...which ends with the job; its finish says where it went")
+owner.kill()
+owner.wait()
 job, why = sandbox.start_job("job-app2", "sleep 1", str(ws), str(jobs), backend="seatbelt", display=True)
 check(job is None and why, "other sandboxes can't run GUI programs, and say so")
 
