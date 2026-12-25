@@ -1,4 +1,5 @@
 #include "SettingsDialog.h"
+#include "Popup.h"
 
 #include <QButtonGroup>
 #include <QHash>
@@ -418,7 +419,7 @@ void SettingsDialog::checkBackend(const QString &plugin, const QString &backend,
                                                                                      : QStringLiteral(": ") + r["detail"].toString());
         if (!result.value("error").toString().isEmpty())
             lines.prepend(result.value("error").toString());
-        QMessageBox::information(this, "Check the sandbox",
+        popup::information(this, "Check the sandbox",
                                  (saved["ok"].toBool() ? QStringLiteral("It passed: it is now offered in the menu.\n\n")
                                                        : QStringLiteral("It didn't pass, so it isn't offered.\n\n")) +
                                      lines.join('\n'));
@@ -433,7 +434,7 @@ void SettingsDialog::accept() {
     QString why;
     if (!m_providers->validate(&why)) {
         m_tabs->setCurrentIndex(1);
-        QMessageBox::warning(this, "Settings", why);
+        popup::warning(this, "Settings", why);
         return;
     }
     m_result.providers  = m_providers->providers();

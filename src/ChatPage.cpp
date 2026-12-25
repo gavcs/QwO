@@ -1,4 +1,5 @@
 #include "ChatPage.h"
+#include "Popup.h"
 #include "DisplayView.h"
 
 #include <QFontDatabase>
@@ -595,7 +596,7 @@ ChatPage::ChatPage(QWidget *parent) : QWidget(parent) {
                            "root, powers. Runs that want one of your folders, or root in Docker, still ask. "
                            "Each run still shows on the Runs tab with what it ran with.");
     connect(m_allowAll, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Allow all runs?",
+        if (popup::question(this, "Allow all runs?",
                                   "Every run of this chat will go ahead without asking, including runs that want "
                                   "the network (the internet and your local network), root or special powers.\n\n"
                                   "Runs that want one of your folders, or root in Docker, will still ask. "
@@ -2828,7 +2829,7 @@ void ChatPage::resetBox() {
     if (m_messagesPath.isEmpty())
         return;
     const commands::CodeRunnerPaths p = commands::codeRunnerPaths(m_messagesPath);
-    if (QMessageBox::question(this, "Reset this chat's box?",
+    if (popup::question(this, "Reset this chat's box?",
                               QStringLiteral("%1\n\nThis deletes what was installed in this chat's box. Later runs "
                                              "start from the plain image again; the workspace's files stay.")
                                   .arg(m_boxLine->text())) != QMessageBox::Yes)
@@ -3506,16 +3507,14 @@ bool ChatPage::turnOnDanger() {
     if (m_messagesPath.isEmpty())
         return false;
     if (allowMode().value("mode").toString() != QLatin1String("danger")) {
-        QMessageBox ask(QMessageBox::Warning, "Danger mode :P",
-                        "No run of this chat will ask you again, whatever it asks for: the network, root, "
-                        "special powers, one of your folders (read and write), root in Docker.\n\n"
-                        "Runs still happen in the sandbox and show on the Runs tab. The chat's header says it's "
-                        "on; click it there to turn it off.",
-                        QMessageBox::Cancel, this);
-        ask.setObjectName("dangerConfirm");
-        QPushButton *yes = ask.addButton("Turn it on", QMessageBox::AcceptRole);
-        ask.exec();
-        if (ask.clickedButton() != yes)
+        popup::Choice how;
+        how.destructive = 0;
+        if (popup::choose(this, "Danger mode :P",
+                          "No run of this chat will ask you again, whatever it asks for: the network, root, "
+                          "special powers, one of your folders (read and write), root in Docker.\n\n"
+                          "Runs still happen in the sandbox and show on the Runs tab. The chat's header says it's "
+                          "on; click it there to turn it off.",
+                          {"Turn it on", "Cancel"}, how) != 0)
             return false;
         setAllowMode(QJsonObject{{"mode", "danger"}});
     }

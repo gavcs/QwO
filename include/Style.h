@@ -345,6 +345,11 @@ QLabel#runStatus { color: %subtle; }
 QToolButton#runToggle { color: %subtle; border: none; background: transparent; padding: 0 2px; font-size: 14px; }
 QToolButton#runToggle:hover { color: %text; }
 QLabel#runStatus[failed="true"] { color: %text; font-weight: 600; }
+QFrame#popupCard { background: %card; border: 1px solid %border; border-radius: 12px; }
+QLabel#popupTitle { font-weight: 600; font-size: 15px; }
+QLabel#popupIcon { font-size: 18px; color: %accent; padding-right: 4px; }
+QPushButton#popupDestructive { background: %notice; border: 1px solid %noticeBorder; font-weight: 600; }
+QPushButton#popupDestructive:hover { border-color: %accent; }
 QPushButton#dangerBadge { background: %notice; border: 1px solid %noticeBorder; border-radius: 8px; padding: 4px 10px; font-weight: 600; }
 QPushButton#dangerBadge:hover { border-color: %accent; }
 QFrame#approvalInChat { background: %notice; border: 1px solid %noticeBorder; border-radius: 10px; }

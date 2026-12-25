@@ -1,4 +1,5 @@
 #include "SetupDialog.h"
+#include "Popup.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -450,7 +451,7 @@ void SetupDialog::next() {
         if (chosen.isEmpty())
             problems << QStringLiteral("Tick at least one provider (or Skip setup to do it later in Settings).");
         if (!problems.isEmpty()) {
-            QMessageBox::warning(this, "Set up QwO", problems.join('\n'));
+            popup::warning(this, "Set up QwO", problems.join('\n'));
             return;
         }
         // Providers the setup does not cover (set up in Settings) stay as they are.
@@ -482,7 +483,7 @@ void SetupDialog::next() {
         probe.setProcessEnvironment(commands::environment());
         probe.start(commands::resolveProgram(python, commands::environment()), {"-c", "import mcp, httpx"});
         const bool ok = probe.waitForFinished(15000) && probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0;
-        if (!ok && QMessageBox::question(this, "Python",
+        if (!ok && popup::question(this, "Python",
                                          QStringLiteral("%1 can’t import mcp and httpx, so chats won’t start with it. "
                                                         "Use it anyway?").arg(python)) != QMessageBox::Yes)
             return;

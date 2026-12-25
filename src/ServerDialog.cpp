@@ -1,4 +1,5 @@
 #include "ServerDialog.h"
+#include "Popup.h"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -253,7 +254,7 @@ ServerDialog::ServerDialog(const ServerConfig &server, const QStringList &takenN
     if (!isNew) {
         QPushButton *del = buttons->addButton("Delete server", QDialogButtonBox::DestructiveRole);
         connect(del, &QPushButton::clicked, this, [this] {
-            if (QMessageBox::question(this, "Delete server",
+            if (popup::question(this, "Delete server",
                                       QStringLiteral("Remove \"%1\" from the app?").arg(m_name->text())) == QMessageBox::Yes) {
                 m_delete = true;
                 accept();
@@ -315,7 +316,7 @@ void ServerDialog::save() {
         s.locations << l;
     }
     if (!why.isEmpty()) {
-        QMessageBox::warning(this, "Can't save", why);
+        popup::warning(this, "Can't save", why);
         return;
     }
     mcp::normalize(s);   // ids and default labels
@@ -339,7 +340,7 @@ QList<ServerConfig> ServerDialog::importJson(QWidget *parent) {
         QString error;
         result = mcp::parseServers(text->toPlainText().toUtf8(), &error);
         if (result.isEmpty()) {
-            QMessageBox::warning(&dlg, "Can't import", error.isEmpty() ? "No servers found in that JSON." : error);
+            popup::warning(&dlg, "Can't import", error.isEmpty() ? "No servers found in that JSON." : error);
             return;
         }
         dlg.accept();

@@ -1,4 +1,5 @@
 #include "PluginBrowser.h"
+#include "Popup.h"
 
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -83,7 +84,7 @@ PluginBrowser::PluginBrowser(PluginsPanel *panel, QWidget *parent) : QDialog(par
     connect(m_daily, &QCheckBox::toggled, this, [this](bool on) {
         QString why;
         if (!pluginindex::setChecksUpdates(on, &why))
-            QMessageBox::warning(this, "Browse plugins", why);
+            popup::warning(this, "Browse plugins", why);
     });
     connect(m_install, &QPushButton::clicked, this, [this] {
         const int row = m_list->currentRow();
@@ -239,7 +240,7 @@ void PluginBrowser::editIndexes() {
             urls << line.trimmed();
     QString why;
     if (!pluginindex::setIndexes(urls, &why)) {
-        QMessageBox::warning(this, "Plugin indexes", why);
+        popup::warning(this, "Plugin indexes", why);
         return;
     }
     reload();

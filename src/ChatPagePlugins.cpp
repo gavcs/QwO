@@ -3,6 +3,7 @@
 // to plugins' programs, and what a plugin may do to the chat (each marked as the plugin's).
 
 #include "ChatPage.h"
+#include "Popup.h"
 
 #include <QApplication>
 #include <QBoxLayout>
@@ -149,11 +150,12 @@ void ChatPage::buildPluginsPage(QStackedWidget *pages, QHBoxLayout *tabRow) {
         pluginPanelAction(action, value, form);
     };
     m_pluginView->onLink = [this](const QString &url) {
-        QMessageBox ask(QMessageBox::Question, "Open link", QStringLiteral("Open this link?\n\n%1").arg(url),
-                        QMessageBox::Yes | QMessageBox::No, this);
-        ask.setTextFormat(Qt::PlainText);                 // the address as it is, nothing made to look otherwise
-        ask.setDefaultButton(QMessageBox::No);
-        if (ask.exec() == QMessageBox::Yes)
+        popup::Choice how;
+        how.def = 1;                                      // (No: Enter doesn't open it)
+        how.escape = 1;
+        how.format = Qt::PlainText;                       // the address as it is, nothing made to look otherwise
+        if (popup::choose(this, "Open link", QStringLiteral("Open this link?\n\n%1").arg(url), {"Open", "Don't open"},
+                          how) == 0)
             QDesktopServices::openUrl(QUrl(url));
     };
     contentCol->addWidget(m_pluginView);

@@ -745,6 +745,14 @@ macOS's light or dark setting or always use one. A theme shows as soon as it is
 picked; Cancel puts the old one back. The app's `:3` icon in the Dock takes the
 theme's colours while it runs.
 
+### Questions and warnings
+
+QwO asks and warns inside its own window: a card over the window, which dims
+behind it ("Delete chat?", "Remove plugin?", "Couldn't save…"), not a window of
+its own. Enter is its default button and Esc its "no". What a plugin or a page
+supplies (a link, a plugin's question) is shown as plain text, exactly as
+given. A window that isn't showing yet still gets macOS's own dialog.
+
 ## Chat
 
 - **Enter** sends, **Shift+Enter** starts a new line.

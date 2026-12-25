@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "Popup.h"
 
 #include <QCloseEvent>
 #include <QCoreApplication>
@@ -481,7 +482,7 @@ void MainWindow::openSettings() {
     QString error;
     if (!settings::save(dialog.settings(), &error)) {
         style::showSaved();
-        QMessageBox::warning(this, "Settings", QStringLiteral("Could not write %1:\n%2").arg(settings::path(), error));
+        popup::warning(this, "Settings", QStringLiteral("Could not write %1:\n%2").arg(settings::path(), error));
         return;
     }
     style::showSaved();
@@ -553,12 +554,12 @@ void MainWindow::runSetup() {
     result.setupDone = true;
     QString error;
     if (!settings::save(result, &error))
-        QMessageBox::warning(this, "Setup", QStringLiteral("Could not write %1:\n%2").arg(settings::path(), error));
+        popup::warning(this, "Setup", QStringLiteral("Could not write %1:\n%2").arg(settings::path(), error));
     m_launch->settingsChanged();
 }
 
 void MainWindow::showAbout() {
-    QMessageBox::about(this, "About QwO",
+    popup::about(this, "About QwO",
                        QStringLiteral("<h3>QwO %1</h3>"
                                       "<p>A desktop console for running a model with MCP tools: a local model through "
                                       "any OpenAI-compatible server, or Claude Code. Chats and script runs are saved "
@@ -864,7 +865,7 @@ void MainWindow::showScriptRun() {
 bool MainWindow::confirmLeaveChat() {
     if (!m_chat->isBusy())
         return true;
-    return QMessageBox::question(this, "Reply in progress",
+    return popup::question(this, "Reply in progress",
                                  QStringLiteral("“%1” is still being answered. Stop that reply?\n\n"
                                                 "(To let it finish, choose No: the chat keeps running while you "
                                                 "look at other pages.)")
@@ -973,7 +974,7 @@ void MainWindow::sessionMenu(const QPoint &pos) {
             m_scriptRecord.title = title;
         refreshSessions();
     } else if (chosen == remove) {
-        if (QMessageBox::question(this, "Delete session",
+        if (popup::question(this, "Delete session",
                                   QStringLiteral("Delete “%1”? This cannot be undone.").arg(record.displayTitle())) ==
             QMessageBox::Yes)
             deleteSession(record);

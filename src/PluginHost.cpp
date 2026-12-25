@@ -1,4 +1,5 @@
 #include "PluginHost.h"
+#include "Popup.h"
 
 #include <QApplication>
 #include <QDateTime>
@@ -560,11 +561,11 @@ int PluginHost::ask(const QString &id, const QString &title, const QString &text
         yes = m_ask(title, text);
     } else {
         // Plain text: what a plugin supplies (its name, a command, an address) is shown as it is.
-        QMessageBox box(QMessageBox::Question, title, text, QMessageBox::Yes | QMessageBox::No,
-                        QApplication::activeWindow());
-        box.setTextFormat(Qt::PlainText);
-        box.setDefaultButton(QMessageBox::No);
-        yes = box.exec() == QMessageBox::Yes;
+        popup::Choice how;
+        how.def = 1;
+        how.escape = 1;
+        how.format = Qt::PlainText;
+        yes = popup::choose(QApplication::activeWindow(), title, text, {"Yes", "No"}, how) == 0;
     }
     if (m_programs.contains(id))
         m_programs[id].asking = false;

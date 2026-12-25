@@ -45,6 +45,7 @@
 #include "UpdateBar.h"
 #include "AppUpdate.h"
 #include "DisplayView.h"
+#include "Popup.h"
 #include "PluginIndex.h"
 #include "MessageView.h"
 #include "PanelView.h"
@@ -115,6 +116,31 @@ static bool waitFor(const std::function<bool()> &done, int ms = 20000) {
         if (done())
             return true;
     }
+    return false;
+}
+
+// A dialog waiting for an answer: a native one, or an in-app popup (Popup.h).
+static QWidget *dialogNow() {
+    if (QWidget *m = QApplication::activeModalWidget())
+        return m;
+    for (QWidget *top : QApplication::topLevelWidgets())
+        for (Popup *p : top->findChildren<Popup *>("popup"))
+            if (p->isVisible())
+                return p;
+    return nullptr;
+}
+static QString dialogText(QWidget *d) {
+    if (auto *box = qobject_cast<QMessageBox *>(d))
+        return box->text();
+    QLabel *text = d ? d->findChild<QLabel *>("popupText") : nullptr;
+    return text ? text->text() : QString();
+}
+static bool clickButton(QWidget *d, const QString &label) {
+    for (QAbstractButton *b : d ? d->findChildren<QAbstractButton *>() : QList<QAbstractButton *>())
+        if (b->text().remove('&') == label && b->isVisible()) {
+            b->click();
+            return true;
+        }
     return false;
 }
 
@@ -918,9 +944,9 @@ static void checkPluginSandbox() {
         bool told = false;
         QTimer closer;
         QObject::connect(&closer, &QTimer::timeout, [&] {
-            if (auto *b = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                told = b->text().startsWith("It passed");
-                b->accept();
+            if (QWidget *b = dialogNow()) {
+                told = dialogText(b).startsWith("It passed");
+                clickButton(b, "OK");
             }
         });
         closer.start(200);
@@ -1366,6 +1392,64 @@ static void checkDisplayView() {
     QDir(dir).removeRecursively();
 }
 
+// In-app popups (Popup.h): over their window, not windows of their own; Enter, Esc; plain text kept
+// plain; a checkbox under the text; a window not showing gets a native one.
+static void checkPopups() {
+    fprintf(stderr, "popups\n");
+    QWidget window;
+    window.resize(800, 500);
+    window.show();
+    bool over = false, isPopup = false;
+    QTimer::singleShot(200, [&] {
+        QWidget *seen = dialogNow();                 // (gone once answered: looked at here)
+        isPopup = qobject_cast<Popup *>(seen) != nullptr;
+        over = seen && seen->parentWidget() == &window && !seen->isWindow() && seen->geometry() == window.rect();
+        clickButton(seen, "Yes");
+    });
+    const auto yes = popup::question(&window, "Delete chat?", "It goes for good.");
+    check(over && isPopup && yes == QMessageBox::Yes,
+          "a question is a popup over its window (not a window of its own), and answers as a QMessageBox does");
+    QTimer::singleShot(200, [] {
+        QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        if (QWidget *p = dialogNow())
+            QCoreApplication::sendEvent(p, &esc);
+    });
+    check(popup::question(&window, "Delete chat?", "x") == QMessageBox::No, "Esc is its \"no\"");
+    QTimer::singleShot(200, [] {
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        if (QWidget *p = dialogNow())
+            QCoreApplication::sendEvent(p, &enter);
+    });
+    check(popup::warning(&window, "Couldn't save", "Disk full.") == QMessageBox::Ok, "...and Enter its default");
+    // A plugin's words, as they are: no markup made to look like something else.
+    QString shown;
+    auto *keep = new QCheckBox("Keep its data");
+    keep->setChecked(true);
+    QTimer::singleShot(200, [&] {
+        QWidget *p = dialogNow();
+        QLabel *text = p ? p->findChild<QLabel *>("popupText") : nullptr;
+        shown = text && text->textFormat() == Qt::PlainText ? text->text() : QString();
+        if (auto *c = p ? p->findChild<QCheckBox *>() : nullptr)
+            c->setChecked(false);
+        clickButton(p, "Remove");
+    });
+    popup::Choice how;
+    how.def = 1;
+    how.escape = 1;
+    how.destructive = 0;
+    how.extra = keep;
+    how.format = Qt::PlainText;
+    const int picked = popup::choose(&window, "Remove <b>x</b>?", "<a href='http://evil'>Ghidra</a>", {"Remove", "Cancel"}, how);
+    check(picked == 0 && shown == "<a href='http://evil'>Ghidra</a>" && !keep->isChecked() && keep->parent() == nullptr,
+          "a popup can keep text plain, hold a checkbox (left to its caller), and say which button");
+    delete keep;
+    // A window that isn't showing: a native dialog, so nothing waits on a popup nobody can see.
+    QWidget hidden;
+    QTimer::singleShot(200, [] { clickButton(QApplication::activeModalWidget(), "OK"); });
+    const bool native = popup::information(&hidden, "x", "y") == QMessageBox::Ok;
+    check(native, "a window that isn't showing gets a native dialog instead");
+}
+
 // Plugin indexes (PluginIndex.h, PluginBrowser): reading one, browsing, installing from it with its
 // SHA-256 checked, updates. Offline: the index and the archives are files here. With
 // QWO_NETWORK_TESTS=1, also installs the Reverse engineering plugin from GitHub, as QwO's index lists it.
@@ -1737,12 +1821,7 @@ static void checkCodeRunner() {
                 dangerInChat = box->findChild<QPushButton *>("approveDangerInChat");
         return dangerInChat && card(&chat, "r1c");
     }, 5000);
-    QTimer::singleShot(200, [] {
-        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
-            for (QAbstractButton *b : box->buttons())
-                if (b->text() == "Turn it on")
-                    b->click();
-    });
+    QTimer::singleShot(200, [] { clickButton(dialogNow(), "Turn it on"); });
     if (dangerInChat)
         dangerInChat->click();
     auto *badge = chat.findChild<QPushButton *>("dangerBadge");
@@ -2035,10 +2114,7 @@ static void checkCodeRunner() {
         check(boxLine && !boxLine->isHidden() && boxLine->text().contains("nmap, binwalk, nmap (Alpine Linux)") &&
                   boxLine->text().contains("3 MB") && !reset->isHidden(),
               "the Chat tab shows what the chat's box has (by system) and what it takes on disk");
-        QTimer::singleShot(300, [] {
-            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
-                box->button(QMessageBox::Yes)->click();
-        });
+        QTimer::singleShot(300, [] { clickButton(dialogNow(), "Yes"); });
         reset->click();
         check(!QFileInfo::exists(p.box) && boxLine->isHidden() && reset->isHidden() &&
                   readJson(QFileInfo(p.box).absolutePath() + "/box_reset.json")["had"].toArray() ==
@@ -2857,6 +2933,7 @@ int main(int argc, char **argv) {
     checkPluginIndex();
     checkAppUpdate();
     checkDisplayView();
+    checkPopups();
     checkShutdown();
 
     QString chatId;

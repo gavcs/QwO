@@ -1,4 +1,5 @@
 #include "PluginsPanel.h"
+#include "Popup.h"
 
 #include <QCheckBox>
 #include <QDialog>
@@ -233,30 +234,35 @@ PluginsPanel::PluginsPanel(QWidget *parent) : QWidget(parent) {
         plugins::Plugin p;
         if (id.isEmpty() || !plugins::find(id, &p))
             return;
-        QMessageBox ask(QMessageBox::Question, "Remove plugin",
-                        QStringLiteral("Remove %1?").arg(p.m.name.isEmpty() ? id : p.m.name),
-                        QMessageBox::NoButton, this);
-        ask.setInformativeText(p.origin == QLatin1String("development")
-                                   ? "Its folder is left where it is."
-                                   : "Its files are deleted. A server you added from one of its presets stays in your "
-                                     "MCP servers, but won't find the plugin's files.");
         auto *keep = new QCheckBox("Keep its data (to use again if you install it later)");
         keep->setChecked(true);
-        ask.setCheckBox(keep);
-        QPushButton *yes = ask.addButton("Remove", QMessageBox::DestructiveRole);
-        ask.addButton(QMessageBox::Cancel);
-        ask.exec();
-        if (ask.clickedButton() != yes)
+        popup::Choice how;
+        how.def = 1;                                      // (Cancel: Enter doesn't remove it)
+        how.escape = 1;
+        how.destructive = 0;
+        how.extra = keep;
+        how.format = Qt::PlainText;                       // (its name is the plugin's own)
+        const QString name = p.m.name.isEmpty() ? id : p.m.name;
+        const bool remove = popup::choose(this, QStringLiteral("Remove %1?").arg(name),
+                                          p.origin == QLatin1String("development")
+                                              ? QStringLiteral("Its folder is left where it is.")
+                                              : QStringLiteral("Its files are deleted. A server you added from one of "
+                                                               "its presets stays in your MCP servers, but won't find "
+                                                               "the plugin's files."),
+                                          {"Remove", "Cancel"}, how) == 0;
+        const bool keepData = keep->isChecked();
+        keep->deleteLater();
+        if (!remove)
             return;
         QString why;
-        if (!plugins::remove(id, keep->isChecked(), &why))
-            QMessageBox::warning(this, "Remove plugin", why);
+        if (!plugins::remove(id, keepData, &why))
+            popup::warning(this, "Remove plugin", why);
         changed();
     });
     connect(m_goBack, &QPushButton::clicked, this, [this] {
         QString why;
         if (!plugins::goBack(selectedId(), &why))
-            QMessageBox::warning(this, "Go back a version", why);
+            popup::warning(this, "Go back a version", why);
         changed();
     });
     connect(m_list, &QListWidget::currentRowChanged, this, [this] { showDetails(); });
@@ -265,7 +271,7 @@ PluginsPanel::PluginsPanel(QWidget *parent) : QWidget(parent) {
         const bool on = item->checkState() == Qt::Checked;
         QString why;
         if (!plugins::setOn(id, on, &why))
-            QMessageBox::warning(this, "Plugins", why);
+            popup::warning(this, "Plugins", why);
         changed();
     });
 
@@ -441,7 +447,7 @@ void PluginsPanel::showSettings(const plugins::Plugin &p) {
         }
         QString why;
         if (!plugins::saveSettings(pluginId, out, &why)) {
-            QMessageBox::warning(this, "Plugin settings", why);
+            popup::warning(this, "Plugin settings", why);
             return;
         }
         plugins::Plugin now;
@@ -505,7 +511,7 @@ bool PluginsPanel::offer(const plugins::Candidate &c, const QString &from) {
         QString why;
         done = plugins::install(c, &why);
         if (!done)
-            QMessageBox::warning(this, "Install plugin", why);
+            popup::warning(this, "Install plugin", why);
     }
     if (!done)
         plugins::discard(c);

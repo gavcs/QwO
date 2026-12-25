@@ -1,4 +1,5 @@
 #include "LaunchPage.h"
+#include "Popup.h"
 
 #include <QStandardItemModel>
 
@@ -1002,7 +1003,7 @@ void LaunchPage::importServers() {
                 existing = i;
         if (existing < 0) {
             all.append(s);
-        } else if (QMessageBox::question(this, "Replace server",
+        } else if (popup::question(this, "Replace server",
                                          QStringLiteral("There is already a server called \"%1\". Replace it?").arg(s.name)) ==
                    QMessageBox::Yes) {
             all[existing] = s;
@@ -1018,7 +1019,7 @@ void LaunchPage::applyServers(const QList<ServerConfig> &servers) {
     std::sort(sorted.begin(), sorted.end(), [](const ServerConfig &a, const ServerConfig &b) { return a.name < b.name; });
     QString error;
     if (!commands::setServers(sorted, &error)) {
-        QMessageBox::warning(this, "Can't save", QStringLiteral("Could not write %1:\n%2").arg(mcp::configPath(), error));
+        popup::warning(this, "Can't save", QStringLiteral("Could not write %1:\n%2").arg(mcp::configPath(), error));
         return;
     }
     rebuildToolRows();
@@ -1072,7 +1073,7 @@ LaunchConfig LaunchPage::config() const {
 bool LaunchPage::confirmStart(const LaunchConfig &c) {
     QString why;
     if (!validate(c, &why)) {
-        QMessageBox::warning(this, "Can't start", why);
+        popup::warning(this, "Can't start", why);
         return false;
     }
     // A ticked tool whose service isn't reachable would give a session
@@ -1091,13 +1092,13 @@ bool LaunchPage::confirmStart(const LaunchConfig &c) {
             p && commands::isLocal(*p) && m_up.contains(p->id) && !m_up.value(p->id))
             idle << QStringLiteral("%1 (%2)").arg(w.model.section('/', -1), p->name);
     if (!idle.isEmpty() &&
-        QMessageBox::question(this, "Worker not running",
+        popup::question(this, "Worker not running",
                               "The model server of this worker is not running:\n  " + idle.join("\n  ") +
                               "\n\nTasks handed to it will fail until it is started (Start server, next to it). "
                               "Start the session anyway?") != QMessageBox::Yes)
         return false;
     if (!down.isEmpty() &&
-        QMessageBox::question(this, "Service not running",
+        popup::question(this, "Service not running",
                               "Not reachable right now:\n  " + down.join("\n  ") +
                               "\n\nIts tools will be missing from this session. Start anyway?") != QMessageBox::Yes)
         return false;
