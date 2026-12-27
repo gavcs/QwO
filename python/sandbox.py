@@ -485,7 +485,8 @@ def start_job(job_id: str, command: str, workspace: str, jobs_dir: str, *, box: 
     if scope is not None and not BACKENDS[use].scoped:
         return None, f"a network scope isn't available in {BACKENDS[use].title} yet"
     if display and not BACKENDS[use].displays:
-        return None, f"GUI programs (a display) need an Apple container; this chat's runs use {BACKENDS[use].title}"
+        return None, (f"GUI programs (a display) need an Apple container or Docker; this chat's runs use "
+                      f"{BACKENDS[use].title}")
     ws = Path(workspace).expanduser()
     ws.mkdir(parents=True, exist_ok=True)
     ws = Path(_real(str(ws)))
@@ -508,14 +509,17 @@ def start_job(job_id: str, command: str, workspace: str, jobs_dir: str, *, box: 
     proxy_proc = None
     if scope is not None:
         # A proxy of its own (netscope.py serve): the job outlives this code runner.
+        # On a Unix socket (relayed in), or on 127.0.0.1 for Docker (whose relay box reaches it there).
         where = tempfile.mkdtemp(prefix="qwo-net-")
-        sock = str(Path(where) / "proxy.sock")
+        unix = BACKENDS[use].proxy_unix
+        sock = str(Path(where) / ("proxy.sock" if unix else "proxy.port"))
         pidfile = jobs / f"{job_id}.helper.pid"
         pidfile.unlink(missing_ok=True)
         (jobs / f"{job_id}.net.jsonl").unlink(missing_ok=True)
         try:
             proxy_proc = subprocess.Popen(
-                [sys.executable, "-I", str(Path(__file__).with_name("netscope.py")), "serve", "--unix", sock,
+                [sys.executable, "-I", str(Path(__file__).with_name("netscope.py")), "serve",
+                 "--unix" if unix else "--tcp-port-file", sock,
                  "--ledger", str(jobs / f"{job_id}.net.jsonl"), "--log", network_log, "--owner",
                  str(owner_pid or os.getpid()), "--pidfile", str(pidfile), "--", *scope.texts()],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -527,12 +531,17 @@ def start_job(job_id: str, command: str, workspace: str, jobs_dir: str, *, box: 
             if os.path.exists(sock) or proxy_proc.poll() is not None:
                 break
             time.sleep(0.05)
-        if not os.path.exists(sock):
+        port = 0
+        if not unix:
+            with contextlib.suppress(OSError, ValueError):
+                port = int(Path(sock).read_text().strip())
+        if not os.path.exists(sock) or (not unix and not port):
             proxy_proc.kill()
             shutil.rmtree(where, ignore_errors=True)
             return None, "its network proxy didn't start"
-        extra["proxy"] = netscope.Proxy(scope, jobs / f"{job_id}.net.jsonl", unix_path=sock)
-    if owner_pid and BACKENDS[use].id == "apple":
+        extra["proxy"] = (netscope.Proxy(scope, jobs / f"{job_id}.net.jsonl", unix_path=sock) if unix else
+                          netscope.Proxy(scope, jobs / f"{job_id}.net.jsonl", port=port))
+    if owner_pid and BACKENDS[use].id in ("apple", "docker"):
         extra["owner_pid"] = owner_pid
     cmd, more, name, why = BACKENDS[use].job_command(
         job_id, image, program, script, ws, jobs, as_root=as_root, caps=caps, memory_mb=memory_mb, timeout=timeout,
@@ -1116,6 +1125,7 @@ class Backend:
     executes = True             # runs through execute() (Seatbelt runs in run() itself)
     jobs = False                # can run background jobs (start_job)
     scoped = False              # can hold a run to a network scope (netscope.py), through the proxy
+    proxy_unix = True           # ...given on a Unix socket (relayed into the box), else on 127.0.0.1
     displays = False            # can give a job a virtual display (display.py) for GUI programs
     plugin = ""                 # the plugin it comes from (its name), for a plugin's sandbox
 
@@ -1171,7 +1181,7 @@ class Backend:
 class SeatbeltBackend(Backend):
     id, title, name, where = "seatbelt", "macOS Seatbelt", "macOS Seatbelt", ", which runs on your Mac itself"
     executes = False
-    scoped = True
+    scoped, proxy_unix = True, False
 
     def has_language(self, lang: str) -> bool:
         return True                             # run() says so if this Mac has no such interpreter
@@ -1182,7 +1192,8 @@ class SeatbeltBackend(Backend):
 
 class DockerBackend(Backend):
     id, title, name = "docker", "Docker", "Docker"
-    isolation, linux, powers_need_root, jobs = "container", True, True, True
+    isolation, linux, powers_need_root, jobs, scoped, displays = "container", True, True, True, True, True
+    proxy_unix = False          # (Docker's shared folders can't carry a socket: see docker_scope)
     root_warning = ("root in Docker is a weaker wall: every container shares Docker's one Linux VM, "
                     "and Docker Desktop shares your /Users folder with that VM")
 
@@ -1207,7 +1218,7 @@ class DockerBackend(Backend):
         return _run_docker(res, image, program, script, ws, writable, **how)
 
     def job_command(self, job_id, image, program, script, ws, jobs, *, as_root, caps, memory_mb, timeout,
-                    network, env, box, arch):
+                    network, env, box, arch, proxy=None, display="", owner_pid=0):
         name = "aiconsole-job-" + uuid.uuid4().hex[:12]
         tag = docker_box_tag(box, image) if box else ""
         start_from = tag if tag and _docker_has(tag) else image
@@ -1215,9 +1226,24 @@ class DockerBackend(Backend):
             pulled = _docker("pull", image, timeout=900)
             if pulled.returncode != 0:
                 return [], [], "", f"Docker could not get the image {image}"
-        cmd = [docker_cli() or "docker", "run", "--name", name, "--rm",
-               "--network", "bridge" if network else "none",
-               "--read-only", "--tmpfs", "/tmp:rw,size=256m",
+        # Its helper (docker_job.py) stops it when QwO goes or Stop is pressed, as aiconsole-vm does.
+        keeper = [sys.executable, "-I", str(Path(__file__).with_name("docker_job.py")), "--name", name,
+                  "--status", str(jobs / f"{job_id}.vm.json"), "--stop-file", str(jobs / f"{job_id}.stop")]
+        if owner_pid:
+            keeper += ["--owner-pid", str(owner_pid)]
+        net_args, more = ["--network", "bridge" if network else "none"], []
+        if proxy is not None:
+            held, why = docker_scope(start_from, proxy.port)
+            if why:
+                return [], [], "", why
+            keeper += ["--relay", held.relay, "--network", held.network]
+            net_args = held.box_args()
+        if display:
+            keeper += ["--display", f"{display}:{vdisplay.GUEST_SOCKET}",
+                       "--netfwd", f"{GUEST_NETFWD_DIR}/{docker_netfwd()}"]
+            more = ["--tmpfs", "/var/tmp:rw,size=64m", "-v", f"{docker_netfwd_dir()}:{GUEST_NETFWD_DIR}:ro"]
+        cmd = [*keeper, "--", docker_cli() or "docker", "run", "--name", name, "--rm", *net_args,
+               "--read-only", "--tmpfs", "/tmp:rw,size=256m", *more,
                "--user", "0:0" if as_root else f"{os.getuid()}:{os.getgid()}",
                "--cap-drop", "ALL", *[a for c in caps for a in ("--cap-add", c)],
                "--security-opt", "no-new-privileges", "--pids-limit", str(MAX_PROCESSES),
@@ -1226,7 +1252,7 @@ class DockerBackend(Backend):
                "-e", f"HOME={GUEST_WS}", "-e", "TMPDIR=/tmp", "-e", "LANG=C.UTF-8", "-e", "TERM=dumb",
                *[a for e in env for a in ("-e", e)],
                start_from, "timeout", "-s", "KILL", str(int(timeout)), program, _in_guest(script, ws)]
-        return cmd, [], name, ""
+        return cmd, [jobs / f"{job_id}.vm.json"], name, ""
 
 
 class AppleBackend(Backend):
@@ -1759,7 +1785,7 @@ def run(language: str, code: str, workspace: str, *, files: dict[str, str] | Non
         return RunResult(sandbox=kind(backend, language_name(language), system, arch),
                          error=f"a network scope isn't available in {BACKENDS[use].title} yet: ask for no network, "
                                f"or for the network everywhere")
-    with scoped_proxy(scope, unix=bool(use) and BACKENDS[use].executes, network_log=network_log) as held:
+    with scoped_proxy(scope, unix=bool(use) and BACKENDS[use].proxy_unix, network_log=network_log) as held:
         res = _run_once(language, code, workspace, files=files, stdin=stdin, timeout=timeout, network=False,
                         folder=folder, memory_mb=memory_mb, backend=backend, root=root, powers=powers, box=box,
                         system=system, arch=arch, proxy=held.proxy)
@@ -2005,11 +2031,125 @@ def _docker_has(image: str) -> bool:
     return False
 
 
+DOCKER_LABEL = "io.github.gavcs.qwo"
+DOCKER_OUT_NETWORK = "qwo-out"          # the relays' way to the Mac (containers on it can't reach each other)
+DOCKER_PROXY_NAME = "qwo-proxy"         # the relay, as the box finds it on its internal network
+DOCKER_MAC_NAME = "qwo-mac"             # the Mac, as the relay finds it (--add-host ...:host-gateway)
+_docker_swept = [0.0]
+
+
+def docker_netfwd() -> str:
+    """netfwd for Docker's Linux VM (Docker Desktop runs this Mac's own architecture)."""
+    return "netfwd-linux-arm64" if os.uname().machine in ("arm64", "aarch64") else "netfwd-linux-x86_64"
+
+
+def docker_netfwd_dir() -> str:
+    """A folder Docker can share with netfwd in it: a copy in this user's own temp folder (which
+    Docker Desktop shares by default), as QwO's own folder may not be shared (/Applications isn't,
+    and macOS asks before Docker may read ~/Downloads, ~/Desktop or ~/Documents)."""
+    name = docker_netfwd()
+    src = NETFWD_DIR / name
+    where = Path(tempfile.gettempdir()) / f"qwo-netfwd-{os.getuid()}"
+    dst = where / name
+    try:
+        data = src.read_bytes()
+        if not (dst.exists() and dst.read_bytes() == data):
+            where.mkdir(mode=0o700, exist_ok=True)
+            tmp = where / f".{name}.{os.getpid()}"
+            tmp.write_bytes(data)
+            tmp.chmod(0o755)
+            os.replace(tmp, dst)
+    except OSError:
+        return str(NETFWD_DIR)
+    return str(where)
+
+
+class _DockerScope:
+    def __init__(self, network: str, relay: str):
+        self.network, self.relay = network, relay
+
+    def box_args(self) -> list[str]:
+        url = f"http://{DOCKER_PROXY_NAME}:{GUEST_PROXY_PORT}"
+        return ["--network", self.network, *[a for k, v in netscope.env(url).items() for a in ("-e", f"{k}={v}")]]
+
+    def end(self) -> None:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            _docker("rm", "-f", self.relay, timeout=30)
+        for _ in range(5):
+            try:
+                r = _docker("network", "rm", self.network, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                return
+            if r.returncode == 0 or "not found" in r.stderr:
+                return
+            time.sleep(0.5)
+
+
+def docker_scope(image: str, port: int) -> tuple["_DockerScope | None", str]:
+    """A Docker box held to a network scope. Docker's shared folders can't carry a Unix socket, so:
+    the box goes on an internal network of its own (no way out at all, not even DNS), and a relay
+    box (netfwd relay, in `image`) on that network and on qwo-out passes the proxy's port, and only
+    that, to QwO's proxy on 127.0.0.1:`port`. The relay ends by itself once the proxy has gone."""
+    _docker_sweep()
+    try:
+        if _docker("network", "inspect", DOCKER_OUT_NETWORK).returncode != 0:
+            made = _docker("network", "create", "--label", f"{DOCKER_LABEL}=out",
+                           "-o", "com.docker.network.bridge.enable_icc=false", DOCKER_OUT_NETWORK)
+            if made.returncode != 0 and "already exists" not in made.stderr:
+                return None, "Docker could not make the relay's network: " + _last_line(made.stderr)
+        hexid = uuid.uuid4().hex[:12]
+        held = _DockerScope(f"qwo-scope-{hexid}", f"qwo-relay-{hexid}")
+        made = _docker("network", "create", "--internal", "--label", f"{DOCKER_LABEL}=scope",
+                       "--label", f"{DOCKER_LABEL}.made={int(time.time())}", held.network)
+        if made.returncode != 0:
+            return None, "Docker could not make the box's network: " + _last_line(made.stderr)
+        relay = _docker("run", "-d", "--rm", "--name", held.relay, "--label", f"{DOCKER_LABEL}=relay",
+                        "--network", DOCKER_OUT_NETWORK, "--add-host", f"{DOCKER_MAC_NAME}:host-gateway",
+                        "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                        "--user", "65534:65534", "--memory", "32m", "--pids-limit", "64",
+                        "-v", f"{docker_netfwd_dir()}:{GUEST_NETFWD_DIR}:ro",
+                        "--entrypoint", f"{GUEST_NETFWD_DIR}/{docker_netfwd()}",
+                        image, "relay", str(GUEST_PROXY_PORT), DOCKER_MAC_NAME, str(port), timeout=60)
+        if relay.returncode != 0:
+            held.end()
+            return None, "Docker could not start the network relay: " + _last_line(relay.stderr)
+        joined = _docker("network", "connect", "--alias", DOCKER_PROXY_NAME, held.network, held.relay)
+        if joined.returncode != 0:
+            held.end()
+            return None, "Docker could not connect the network relay: " + _last_line(joined.stderr)
+        return held, ""
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, f"Docker did not answer ({type(e).__name__})"
+
+
+def _docker_sweep() -> None:
+    """Scope networks left behind (QwO stopped mid-run): removed after 10 minutes, unless still in use."""
+    if time.monotonic() - _docker_swept[0] < 600 and _docker_swept[0]:
+        return
+    _docker_swept[0] = time.monotonic()
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        out = _docker("network", "ls", "--filter", f"label={DOCKER_LABEL}=scope",
+                      "--format", '{{.Name}} {{.Label "' + DOCKER_LABEL + '.made"}}').stdout
+        for line in out.splitlines():
+            name, _, made = line.partition(" ")
+            if name.startswith("qwo-scope-") and made.strip().isdigit() and time.time() - int(made) > 600:
+                _docker("network", "rm", name)          # (refused while a box is on it)
+
+
+def _last_line(text: str) -> str:
+    """Docker's reason: its first line ("docker: Error response from daemon: ..."), not the help hint after it."""
+    lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip() and not ln.startswith("Run 'docker")]
+    return (lines or ["no reason given"])[0][:300]
+
+
 def _run_docker(res: RunResult, image: str, program: str, script: Path, ws: Path, writable: list[str], *, stdin: str,
                 network: bool, memory_mb: int, timeout: float, as_root: bool = False,
-                caps: list[str] = (), box: str = "", keep: bool = False, argv=None, env=()) -> RunResult:
+                caps: list[str] = (), box: str = "", keep: bool = False, argv=None, env=(),
+                proxy: "netscope.Proxy | None" = None) -> RunResult:
     """`box`: run in the chat's box (its image, if it has one); with `keep`, what the run changes
-    is kept in it (`docker commit`: an install). `argv`: run that instead of the program."""
+    is kept in it (`docker commit`: an install). `argv`: run that instead of the program.
+    `proxy`: a network scope (on 127.0.0.1): the box on an internal network of its own, with a
+    relay to the proxy as its only way out (docker_scope)."""
     cli = docker_cli() or "docker"
     try:
         if _docker("image", "inspect", image).returncode != 0:
@@ -2032,8 +2172,14 @@ def _run_docker(res: RunResult, image: str, program: str, script: Path, ws: Path
     mounts = ["-v", f"{ws}:{GUEST_WS}"]
     for f in writable:
         mounts += ["-v", f"{f}:{f}"]                   # at the same path, so the code can name it as the user does
-    cmd = [cli, "run", "--name", name, "-i",
-           "--network", "bridge" if network else "none",
+    net_args, held = ["--network", "bridge" if network else "none"], None
+    if proxy is not None:
+        held, why = docker_scope(start_from, proxy.port)
+        if why:
+            res.error = why
+            return res
+        net_args = held.box_args()
+    cmd = [cli, "run", "--name", name, "-i", *net_args,
            *([] if keep else ["--read-only"]), "--tmpfs", "/tmp:rw,size=256m",
            "--user", "0:0" if as_root else f"{os.getuid()}:{os.getgid()}",
            "--cap-drop", "ALL", *[a for c in caps for a in ("--cap-add", c)],
@@ -2046,6 +2192,15 @@ def _run_docker(res: RunResult, image: str, program: str, script: Path, ws: Path
            # (stopped from inside too, should this server go away before it)
            start_from, "timeout", "-s", "KILL", str(int(timeout) + 5),
            *(argv or [program, _in_guest(script, ws)])]
+    try:
+        return _run_docker_cmd(res, cmd, name, tag, box, keep, memory_mb, timeout, stdin, ws, script)
+    finally:
+        if held is not None:
+            held.end()
+
+
+def _run_docker_cmd(res: RunResult, cmd: list[str], name: str, tag: str, box: str, keep: bool, memory_mb: int,
+                    timeout: float, stdin: str, ws: Path, script: Path) -> RunResult:
     before = _snapshot(ws)
     start = time.monotonic()
     try:

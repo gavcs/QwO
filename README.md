@@ -515,13 +515,17 @@ and everything under it; ports are 80 and 443 unless the entry names others.
 Every connection, reached or refused, is in the run's report ("network:
 reached pypi.org (3); refused example.com (1)") and in the chat's
 `network.jsonl` beside its workspace. Programs that ignore `HTTP_PROXY`
-(`nmap`, `ssh`, raw sockets) reach nothing under a scope. It works in Seatbelt
-and Apple containers; Docker isn't there yet, so a scoped run there says so
-(ask for no network, or for all of it). In an Apple container, the proxy's
-socket is relayed into the box, where `netfwd` (vm/netfwd, a small static
-Linux program) serves it on 127.0.0.1:3128.
+(`nmap`, `ssh`, raw sockets) reach nothing under a scope. It works in Seatbelt,
+Apple containers and Docker. In an Apple container, the proxy's socket is
+relayed into the box, where `netfwd` (vm/netfwd, a small static Linux program)
+serves it on 127.0.0.1:3128. Docker's shared folders can't carry a socket, so
+there the box goes on an internal network of its own, with no way out at all
+(not even DNS), and a small relay box (`netfwd relay`, as nobody, read-only,
+no powers) passes the proxy's port, and nothing else, to QwO's proxy on
+127.0.0.1. The relay and the network go when the run does; the relay also ends
+by itself once the proxy has gone.
 
-**GUI programs.** In an Apple container the model can start a graphical
+**GUI programs.** In an Apple container or Docker the model can start a graphical
 (X11) program with `start_app`: a browser, an IDE, a disassembler's GUI, a
 Windows program under Wine. It runs in the chat's box as a background job, on a
 virtual screen (1280×800, in colour) from TigerVNC's Xvnc, which the model
@@ -543,9 +547,10 @@ monitor it's on, and opens where you left it last time. Closing that window
 closes only the view; the program keeps running, its screen back on its card.
 The display reaches the app through a
 Unix socket the box's helper relays out to a folder only you can open, never
-the network. The program stays up between messages (Codex starts a new code
-runner for each, which takes over), and ends when it does, when you press
-Stop, or when you quit QwO: its VM never runs on after QwO is gone. The screen
+the network (in Docker, each connection goes in through `docker exec`). The
+program stays up between messages (Codex starts a new code runner for each,
+which takes over), and ends when it does, when you press Stop, or when you
+quit QwO: its box never runs on after QwO is gone. The screen
 updates about 15 times a second, and a view nobody sees (a folded card, a
 closed panel, the card's while the larger view is open) asks for none.
 - **Allow all** (on a card, or on the Chat tab) lets every run go ahead,
@@ -594,7 +599,9 @@ asks for more, at most 4 hours), when it has written 50 MB of output, when
 you or the model stop it, or when the chat's agent stops. In an Apple
 container it gets a copy of the box (an APFS clone, free until written to),
 so other runs don't wait for it; what it changes in the system is not kept.
-Apple containers and Docker only.
+Apple containers and Docker only. Either way a helper on this Mac
+(`aiconsole-vm`, or `python/docker_job.py` for Docker) watches QwO and the Stop
+button, so a job never runs on after you quit QwO.
 
 **Installing tools: the chat's box.** When a task needs a tool the image
 lacks (nmap, binwalk, gdb, a Python or npm package), the model asks with
@@ -1191,6 +1198,7 @@ probes.
 | `python/mcp_files.py` | The read-only files MCP server behind the `files` preset. |
 | `vm/` (Swift) | `aiconsole-vm`: one program in a lightweight Linux VM of its own (Apple's Containerization), for the code runner; it also fetches the kernel. |
 | `python/sandbox.py`, `python/mcp_sandbox.py` | The code runner: one run in an Apple container, Docker or Seatbelt (the profile, limits, clean-up), and the MCP server that asks you (through files in the chat's `approvals/` folder) before each run. Each sandbox is a `Backend` in `sandbox.py`, and what a run may ask for goes by what its backend can do. |
+| `python/netscope.py`, `python/display.py`, `python/docker_job.py`, `vm/netfwd/` | The network scope's proxy (and a job's own, `netscope.py serve`); GUI programs' screen (Xvnc in the box, screenshots); a Docker job's helper on this Mac (ends it with QwO and on Stop, serves its screen through `docker exec`, removes a scope's relay and network); `netfwd`, the small static Linux program that carries the proxy and the screen into and out of a box. |
 | `python/sandbox_systems.json`, `python/sandbox_switches.json` | The code runner's Linux systems and its opt-in switches (Settings → Sandbox), read by both the app and `sandbox.py`. |
 | `python/ghidra_bridge.py` | Runs the Reverse engineering plugin's `ghidra_bridge.py` (which starts the GhidraMCP bridge pointed at one specific Ghidra), for Ghidra servers set up before it moved into the plugin. |
 | `presets/*.json` | Ready-made server entries offered in the Add dialog. |

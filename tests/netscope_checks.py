@@ -141,6 +141,44 @@ check(summ.startswith(f"reached 127.0.0.1:{WEB} (3)") and "refused example.com (
 env = netscope.env("http://127.0.0.1:3128")
 check(env["HTTPS_PROXY"] == env["https_proxy"] == "http://127.0.0.1:3128" and env["NO_PROXY"] == "",
       "the box is told to use it (and to send nothing around it)")
+
+# ---- serve: a job's proxy, a process of its own ----------------------------------------------
+# On 127.0.0.1 (for Docker, whose relay box reaches it there): the port in a file; it ends with its job.
+import subprocess  # noqa: E402
+import time  # noqa: E402
+where = TMP / "served"
+where.mkdir(exist_ok=True)
+port_file, pidfile, served_ledger = where / "proxy.port", TMP / "served.pid", TMP / "served.jsonl"
+job = subprocess.Popen(["/bin/sleep", "30"])
+pidfile.write_text(str(job.pid))
+serve = subprocess.Popen([sys.executable, str(ROOT / "python" / "netscope.py"), "serve", "--tcp-port-file",
+                          str(port_file), "--ledger", str(served_ledger), "--owner", str(os.getpid()),
+                          "--pidfile", str(pidfile), "--", f"127.0.0.1:{WEB}"])
+for _ in range(100):
+    if port_file.exists():
+        break
+    time.sleep(0.05)
+port = int(port_file.read_text()) if port_file.exists() else 0
+out = b""
+if port:
+    c = socket.create_connection(("127.0.0.1", port), 5)
+    c.sendall(f"GET http://127.0.0.1:{WEB}/served HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+    while chunk := c.recv(65536):
+        out += chunk
+        if b"hello /served" in out:
+            break
+    c.close()
+check(b" 200 " in out.split(b"\r\n")[0] and b"hello /served" in out,
+      "a job's own proxy can listen on 127.0.0.1 instead, and says where in a file")
+job.kill()
+job.wait()
+try:
+    serve.wait(timeout=10)
+except subprocess.TimeoutExpired:
+    serve.kill()
+check(serve.returncode == 0 and not port_file.exists() and not where.exists()
+      and json.loads(served_ledger.read_text().splitlines()[0])["allowed"],
+      "...and ends with its job, removing the file and its folder, its ledger kept")
 web.shutdown()
 
 print(f"netscope checks: {failures} failure(s)")

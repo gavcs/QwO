@@ -600,8 +600,29 @@ def docker_checks():
     check(last[last.index("--network") + 1] == "bridge"
           and f"{os.path.realpath(folder)}:{os.path.realpath(folder)}" in last,
           "a run allowed the network and a folder gets them, the folder at its own path")
-    r = sandbox.run("sh", "echo hi", str(ws), backend="auto", hosts=["pypi.org"])
-    check("network scope isn't available in Docker" in r.error, "a network scope says it isn't available in Docker yet")
+    n_calls = len(runs()[1])
+    r = sandbox.run("sh", "echo scoped", str(ws), backend="auto", hosts=["pypi.org"])
+    calls = runs()[1][n_calls:]
+    made = next((c for c in calls if c[:2] == ["network", "create"] and "--internal" in c), [])
+    net = made[-1] if made else "?"
+    relay = next((c for c in calls if c[:1] == ["run"] and "-d" in c), [])
+    box = next((c for c in calls if c[:1] == ["run"] and "-d" not in c), [])
+    relay_name = relay[relay.index("--name") + 1] if relay else "?"
+    check(r.exit_code == 0 and "scoped" in r.stdout and net.startswith("qwo-scope-")
+          and box[box.index("--network") + 1] == net and "HTTPS_PROXY=http://qwo-proxy:3128" in box,
+          "a Docker run with a network scope goes on an internal network of its own (no way out), sent to the proxy")
+    check(relay and relay[relay.index("--network") + 1] == "qwo-out" and "qwo-mac:host-gateway" in relay
+          and relay[relay.index("--user") + 1] == "65534:65534" and "--read-only" in relay
+          and relay[relay.index("--cap-drop") + 1] == "ALL"
+          and relay[-4:-1] == ["relay", "3128", "qwo-mac"] and relay[-1].isdigit()
+          and ["network", "connect", "--alias", "qwo-proxy", net, relay_name] in calls,
+          "...whose only way out is a relay box that passes the proxy's port, and nothing else, to QwO's proxy")
+    check(["rm", "-f", relay_name] in calls and ["network", "rm", net] in calls
+          and r.network == "it reached nothing",
+          "...and the relay and its network go when the run ends; the run says where it went")
+    nets = json.loads((state / "networks.json").read_text())
+    check(list(nets) == ["qwo-out"] and "com.docker.network.bridge.enable_icc=false" in nets["qwo-out"]["args"],
+          "the relays' network is made once, and boxes on it can't reach each other")
 
     def caps_of(a):
         return [a[i + 1] for i, x in enumerate(a) if x == "--cap-add"]

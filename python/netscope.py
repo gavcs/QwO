@@ -448,14 +448,21 @@ def _alive(pid: int) -> bool:
 def serve_main(argv) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="netscope.py serve")
-    ap.add_argument("--unix", required=True)
+    ap.add_argument("--unix", default="")
+    ap.add_argument("--tcp-port-file", default="", help="listen on 127.0.0.1 instead, and write the port here")
     ap.add_argument("--ledger", required=True)
     ap.add_argument("--log", default="")
     ap.add_argument("--owner", type=int, default=0)
     ap.add_argument("--pidfile", required=True)
     ap.add_argument("hosts", nargs="+")
     a = ap.parse_args(argv)
-    proxy = start(Scope.parse(a.hosts), a.ledger, unix_path=a.unix, tcp=False)
+    if bool(a.unix) == bool(a.tcp_port_file):
+        ap.error("give --unix or --tcp-port-file")
+    proxy = start(Scope.parse(a.hosts), a.ledger, unix_path=a.unix, tcp=not a.unix)
+    if a.tcp_port_file:
+        tmp = a.tcp_port_file + ".tmp"
+        Path(tmp).write_text(str(proxy.port))
+        os.replace(tmp, a.tcp_port_file)            # (whole, or not there at all)
     started = time.monotonic()
     helper = 0
     try:
@@ -476,8 +483,13 @@ def serve_main(argv) -> int:
                 break
     finally:
         proxy.stop(wait=1.0)
+        if a.tcp_port_file:
+            try:
+                os.unlink(a.tcp_port_file)
+            except OSError:
+                pass
         try:
-            os.rmdir(os.path.dirname(a.unix))       # its folder (made for it), if nothing else is there
+            os.rmdir(os.path.dirname(a.unix or a.tcp_port_file))   # its folder (made for it), if empty now
         except OSError:
             pass
         if a.log:
@@ -496,4 +508,4 @@ if __name__ == "__main__":
     import sys
     if sys.argv[1:2] == ["serve"]:
         sys.exit(serve_main(sys.argv[2:]))
-    sys.exit("usage: netscope.py serve --unix SOCKET --ledger FILE [--log FILE] --owner PID --pidfile FILE HOST...")
+    sys.exit("usage: netscope.py serve (--unix SOCKET | --tcp-port-file FILE) --ledger FILE [--log FILE] --owner PID --pidfile FILE HOST...")

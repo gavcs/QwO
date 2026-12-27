@@ -63,6 +63,7 @@ import json
 import re
 import os
 import signal
+import sys
 import threading
 import time
 import uuid
@@ -506,7 +507,7 @@ def start_app(command: str, purpose: str = "", timeout_minutes: int = 60, networ
     with install_tools (apt: tigervnc-standalone-server; apk and pacman: tigervnc; dnf:
     tigervnc-server-minimal), plus the program itself, and a window manager (openbox) so its windows
     get title bars and can be moved, resized and stacked: the screen starts openbox, fluxbox, icewm,
-    xfwm4 or twm by itself when one is there. Colour works (24-bit). Only in an Apple container.
+    xfwm4 or twm by itself when one is there. Colour works (24-bit). In an Apple container or Docker.
     Your other runs (run_shell, run_code) are boxes of their own and can't reach this screen: put
     what should run on it in this command (or start another app), and look with screenshot.
     """
@@ -554,7 +555,7 @@ def _start(command: str, purpose: str = "", timeout_minutes: int = 30, *, networ
         return (f"NOT STARTED: long jobs need {sandbox.job_names()}; this chat's runs use "
                 f"{sandbox.BACKENDS[use].title}" if use else f"NOT STARTED: {why}")
     if display and not sandbox.BACKENDS[use].displays:
-        return (f"NOT STARTED: GUI programs need an Apple container; this chat's runs use "
+        return (f"NOT STARTED: GUI programs need an Apple container or Docker; this chat's runs use "
                 f"{sandbox.BACKENDS[use].title}")
     if isinstance(powers, str):
         powers = powers.replace(",", " ").split()

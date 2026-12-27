@@ -13,14 +13,20 @@ appends each command line to calls.jsonl there.
                         $FAKE_DOCKER_OOM: it is "killed for memory" (exit 137).
                         An install ("sh -c '... install ...'") only "succeeds".
   commit NAME TAG       TAG becomes an image (image inspect finds it)
+  run -d ...            a box started in the background (a scope's relay): only remembered
   inspect -f ... NAME   "<OOMKilled> <exit code>"
   kill NAME / rm -f NAME
+  network inspect|create|connect|rm|ls   networks, remembered in networks.json
+  exec -i NAME ... stdio SOCKET          netfwd's stdio: passes stdin and stdout to the socket
+                        $FAKE_DOCKER_EXEC_SOCKET names (a display's socket, in the box)
 """
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
+import threading
 
 STATE = os.environ.get("FAKE_DOCKER_DIR", "/tmp/fake-docker")
 os.makedirs(STATE, exist_ok=True)
@@ -57,10 +63,47 @@ if args[:1] == ["pull"]:
     print(f"pulled {args[1]}")
     sys.exit(0)
 
+if args[:1] == ["network"]:
+    nets = load("networks.json", {})
+    if args[1] == "inspect":
+        sys.exit(0 if args[2] in nets else 1)
+    if args[1] == "create":
+        nets[args[-1]] = {"args": args[2:-1], "joined": []}
+    elif args[1] == "connect":
+        nets.setdefault(args[-2], {"args": [], "joined": []})["joined"].append(args[-1])
+    elif args[1] == "rm":
+        if args[2] not in nets:
+            sys.stderr.write(f"Error response from daemon: network {args[2]} not found\n")
+            sys.exit(1)
+        nets.pop(args[2])
+    elif args[1] == "ls":
+        print("\n".join(nets))
+    save("networks.json", nets)
+    sys.exit(0)
+
+if args[:1] == ["exec"]:
+    # docker exec -i NAME PROGRAM stdio SOCKET: as netfwd's stdio mode, on this machine.
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(os.environ.get("FAKE_DOCKER_EXEC_SOCKET") or args[-1])
+    except OSError as e:
+        sys.stderr.write(f"netfwd: can't reach {args[-1]}: {e}\n")
+        sys.exit(1)
+
+    def inward():
+        while chunk := os.read(0, 65536):
+            s.sendall(chunk)
+        s.shutdown(socket.SHUT_WR)
+    threading.Thread(target=inward, daemon=True).start()
+    while chunk := s.recv(65536):
+        os.write(1, chunk)
+    sys.exit(0)
+
 if args[:1] == ["run"]:
     # docker run [options] IMAGE CMD...: options taking a value, then the image.
     takes_value = {"--name", "--network", "--tmpfs", "--user", "--cap-drop", "--security-opt", "--pids-limit",
-                   "--memory", "--memory-swap", "--cpus", "--ulimit", "-v", "-w", "-e"}
+                   "--memory", "--memory-swap", "--cpus", "--ulimit", "-v", "-w", "-e", "--label", "--add-host",
+                   "--entrypoint"}
     i, name, cwd, env, mounts = 1, "", None, {"PATH": os.environ.get("PATH", "")}, {}
     while i < len(args) and args[i].startswith("-"):
         opt = args[i]
@@ -77,6 +120,12 @@ if args[:1] == ["run"]:
             env[k] = v
         i += 2 if opt in takes_value else 1
     image, cmd = args[i], args[i + 1:]
+    if "-d" in args[1:i]:
+        containers = load("containers.json", {})
+        containers[name] = {"detached": True, "image": image, "cmd": cmd}
+        save("containers.json", containers)
+        print("0123456789ab")
+        sys.exit(0)
 
     def host(p):                       # a path in the container, on this machine
         for guest, h in mounts.items():

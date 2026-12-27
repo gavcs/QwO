@@ -6,7 +6,8 @@
 Offline, with stand-ins: a screenshot of a stand-in VNC display (tests/fake_vnc.py) is a PNG of what
 it shows; the display job's script starts Xvnc on the box's socket and then the program; a display
 job in an Apple container (the stand-in helper, tests/fake_vm.py) gets the socket relayed out to a
-folder of yours, and its status names it; other sandboxes say they can't. Prints one "ok"/"FAILED"
+folder of yours, and its status names it; a Docker job (tests/fake_docker.py) gets it through its helper
+(python/docker_job.py) and docker exec; Seatbelt says it can't. Prints one "ok"/"FAILED"
 line per check; exit code 1 if any failed.
 """
 import json
@@ -162,7 +163,108 @@ if scoped:
 owner.kill()
 owner.wait()
 job, why = sandbox.start_job("job-app2", "sleep 1", str(ws), str(jobs), backend="seatbelt", display=True)
-check(job is None and why, "other sandboxes can't run GUI programs, and say so")
+check(job is None and why, "Seatbelt can't run GUI programs, and says so")
+
+# ---- Docker (a stand-in CLI): its shared folders can't carry a socket ----------------------------
+docker_state = TMP / "fake_docker"
+os.environ["AI_CONSOLE_DOCKER"] = str(ROOT / "tests" / "fake_docker.py")
+os.environ["FAKE_DOCKER_DIR"] = str(docker_state)
+sandbox._docker_seen = (0.0, "")
+
+
+def docker_calls():
+    f = docker_state / "calls.jsonl"
+    return [json.loads(x) for x in open(f)] if f.exists() else []
+
+
+def command_of(pid):
+    return subprocess.run(["/bin/ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+
+
+owner = subprocess.Popen(["/bin/sleep", "60"])
+djob, why = sandbox.start_job("job-docker", "sleep 1", str(ws), str(jobs), backend="docker", display=True,
+                              hosts=["pypi.org"], owner_pid=owner.pid, timeout=30)
+helper = command_of(djob.proc.pid) if djob else ""
+box = []
+for _ in range(100):                          # (the helper starts docker run)
+    box = next((c for c in docker_calls() if c[:1] == ["run"] and "-d" not in c and "job-docker" in " ".join(c)), [])
+    if box:
+        break
+    time.sleep(0.05)
+net = box[box.index("--network") + 1] if "--network" in box else ""
+check(djob is not None and "docker_job.py" in helper and f"--owner-pid {owner.pid}" in helper
+      and f"--stop-file {jobs / 'job-docker.stop'}" in helper
+      and f"--display {djob.display}:{display.GUEST_SOCKET}" in helper,
+      "a Docker job runs under a helper of its own, which ends it with QwO and on Stop, and serves its screen")
+check(net.startswith("qwo-scope-") and "/var/tmp:rw,size=64m" in box
+      and any(a.endswith(":/run/qwo-netfwd:ro") for a in box) and sandbox._proxy_running(jobs, "job-docker"),
+      "...in a box held to its scope (an internal network, its own proxy), with a socket folder and netfwd")
+if djob:
+    djob.proc.wait(timeout=20)
+    done = sandbox.finish_job(djob)
+    calls = docker_calls()
+    check(["network", "rm", net] in calls and any(c[:2] == ["rm", "-f"] and c[2].startswith("qwo-relay-") for c in calls)
+          and not Path(djob.display).parent.exists() and done.get("network") == "it reached nothing",
+          "...whose relay and network go when it ends, with its screen's folder")
+owner.kill()
+owner.wait()
+
+# The helper itself: the screen through docker exec; Stop; QwO gone.
+vnc_sock = str(TMP / "vnc3.sock")
+fake = subprocess.Popen([sys.executable, str(ROOT / "tests" / "fake_vnc.py"), vnc_sock, str(events), "64", "40"])
+for _ in range(100):
+    if os.path.exists(vnc_sock):
+        break
+    time.sleep(0.05)
+host_dir = TMP / "dsock"
+host_dir.mkdir(mode=0o700, exist_ok=True)
+host_sock = str(host_dir / "display.sock")
+status = TMP / "dj.vm.json"
+stop = TMP / "dj.stop"
+owner = subprocess.Popen(["/bin/sleep", "60"])
+env = dict(os.environ, FAKE_DOCKER_EXEC_SOCKET=vnc_sock)
+keeper = subprocess.Popen([sys.executable, str(ROOT / "python" / "docker_job.py"), "--name", "dj1",
+                           "--status", str(status), "--stop-file", str(stop), "--owner-pid", str(owner.pid),
+                           "--display", f"{host_sock}:{display.GUEST_SOCKET}", "--netfwd", "/run/qwo-netfwd/netfwd",
+                           "--", str(ROOT / "tests" / "fake_docker.py"), "run", "--name", "dj1", "--rm",
+                           "debian:stable-slim", "/bin/sleep", "30"], env=env)
+try:
+    shot = None
+    for _ in range(100):
+        try:
+            shot = display.screenshot(host_sock, timeout=5)
+            break
+        except display.VNCError:
+            time.sleep(0.1)
+    check(shot is not None and shot[1:] == (64, 40) and oct(os.stat(host_sock).st_mode & 0o777) == "0o600",
+          "the Docker helper serves the box's screen on a socket only you can open, through docker exec")
+    check(["exec", "-i", "dj1", "/run/qwo-netfwd/netfwd", "stdio", display.GUEST_SOCKET] in docker_calls(),
+          "...netfwd's stdio, in the box")
+    stop.touch()
+    t0 = time.monotonic()
+    code = keeper.wait(timeout=15)
+    check(code == 137 and json.loads(status.read_text()) == {"stopped": "stopped by the user"}
+          and time.monotonic() - t0 < 5 and not os.path.exists(host_sock),
+          "Stop ends the Docker box at once (its status says so), and its screen's socket goes")
+    status.unlink()
+    keeper = subprocess.Popen([sys.executable, str(ROOT / "python" / "docker_job.py"), "--name", "dj2",
+                               "--status", str(status), "--owner-pid", str(owner.pid), "--",
+                               str(ROOT / "tests" / "fake_docker.py"), "run", "--name", "dj2", "--rm",
+                               "debian:stable-slim", "/bin/sleep", "30"], env=env)
+    time.sleep(1)
+    owner.kill()
+    owner.wait()
+    code = keeper.wait(timeout=15)
+    check(code == 137 and json.loads(status.read_text()) == {"error": "stopped: QwO closed"},
+          "a Docker job ends when QwO does, and says so")
+finally:
+    for proc in (fake, keeper, owner):
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+for k in ("AI_CONSOLE_DOCKER", "FAKE_DOCKER_DIR"):
+    os.environ.pop(k, None)
+sandbox._docker_seen = (0.0, "")
 
 print(f"display checks: {failures} failure(s)")
 sys.exit(1 if failures else 0)
