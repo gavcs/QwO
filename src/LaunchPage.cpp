@@ -499,21 +499,52 @@ void LaunchPage::presetChosen() {
         m_presetNote->hide();
         return;
     }
-    QStringList missing;
+    // A server the preset needs and you haven't set up: set up from the plugin that offers it (the
+    // preset's own first), as Add… would; you allowed that plugin when you installed it.
+    const QString presetPlugin = m_preset->currentData().toString().section('\n', 0, 0);
+    QList<contrib::ServerPreset> offered = contrib::pluginServerPresets();
+    std::stable_sort(offered.begin(), offered.end(), [&](const contrib::ServerPreset &a, const contrib::ServerPreset &b) {
+        return (a.pluginId == presetPlugin) > (b.pluginId == presetPlugin);
+    });
+    QStringList missing, setUp, chosen;
+    QList<ServerConfig> added;
     for (const QJsonValue &v : preset.value("servers").toArray()) {
         const QString name = v.toString();
-        if (m_tools.contains(name))
-            setToolChosen(name, true);
-        else
+        if (m_tools.contains(name)) {
+            chosen << name;
+            continue;
+        }
+        bool found = false;
+        for (const contrib::ServerPreset &sp : std::as_const(offered)) {
+            if (sp.id != name)
+                continue;
+            QString error;
+            const QList<ServerConfig> parsed = mcp::parseServers(sp.text, &error);
+            if (parsed.size() == 1) {
+                added << parsed.first();
+                setUp << QStringLiteral("%1 (from the %2 plugin)").arg(name, sp.pluginName);
+                chosen << name;
+                found = true;
+            }
+            break;
+        }
+        if (!found)
             missing << name;
     }
+    if (!added.isEmpty())
+        applyServers(commands::servers() + added);
+    for (const QString &name : std::as_const(chosen))
+        setToolChosen(name, true);
     if (preset.contains("run_code"))
         m_runCode->setChecked(preset.value("run_code").toBool());
     QStringList note;
     if (const QString d = preset.value("description").toString(); !d.isEmpty())
         note << d;
+    if (!setUp.isEmpty())
+        note << QStringLiteral("Set up for it: %1; Edit checks its settings.").arg(setUp.join(", "));
     if (!missing.isEmpty())
-        note << QStringLiteral("Not set up here, so left out: %1 (Add… sets a server up).").arg(missing.join(", "));
+        note << QStringLiteral("⚠ Not set up here, and no plugin you have offers it, so left out: %1 (Add… sets "
+                               "a server up).").arg(missing.join(", "));
     m_presetNote->setText(note.join(' '));
     m_presetNote->setVisible(!note.isEmpty());
 }

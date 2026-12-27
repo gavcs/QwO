@@ -203,8 +203,13 @@ inline QStringList switchesOff(const QStringList &need) {
 // The plugins' MCP server presets that are on, as presets/*.json text ({"mcpServers": {...}}).
 // ${PLUGIN_DIR} and ${PLUGIN_DATA} become ${PLUGIN:<id>} and ${PLUGIN_DATA:<id>}, which a server
 // made from the preset still finds when the app (or the plugin) moves (McpServers.h expand()).
-inline QList<QByteArray> pluginPresets() {
-    QList<QByteArray> out;
+struct ServerPreset {
+    QString pluginId, pluginName, id;   // the server's name is its contribution's id
+    QByteArray text;
+};
+
+inline QList<ServerPreset> pluginServerPresets() {
+    QList<ServerPreset> out;
     for (const plugins::Plugin &p : plugins::usable())
         for (const plugins::Contribution &c : p.m.of("tool-server")) {
             QJsonObject server = c.json.value("server").toObject();
@@ -214,8 +219,15 @@ inline QList<QByteArray> pluginPresets() {
             QByteArray text = QJsonDocument(QJsonObject{{"mcpServers", QJsonObject{{c.id, server}}}}).toJson();
             text.replace("${PLUGIN_DIR}", ("${PLUGIN:" + p.m.id + "}").toUtf8());
             text.replace("${PLUGIN_DATA}", ("${PLUGIN_DATA:" + p.m.id + "}").toUtf8());
-            out << text;
+            out << ServerPreset{p.m.id, p.m.name, c.id, text};
         }
+    return out;
+}
+
+inline QList<QByteArray> pluginPresets() {
+    QList<QByteArray> out;
+    for (const ServerPreset &sp : pluginServerPresets())
+        out << sp.text;
     return out;
 }
 

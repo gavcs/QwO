@@ -1186,7 +1186,7 @@ What a plugin can add:
 | Sandbox systems and switches | Linux systems for the code runner, opt-in switches | The chat's System picker, Settings → Sandbox |
 | Commands | `/name …`: a message template, or something its program answers | Type `/` in the message box (a hint lists them), or the **/** button |
 | File actions | Offered for files they match (by extension or first bytes) | ◆ on an attached file's chip |
-| Chat presets | Servers, Run code, a sandbox system, instructions for the model, a first message | **Start from** on the start page |
+| Chat presets | Servers, Run code, a sandbox system, instructions for the model, a first message; a server it needs that you haven't set up is set up for it from the plugin that offers it, and the start page says so | **Start from** on the start page |
 | Panels | Views its program fills and updates, drawn with the app's own widgets | A chat's **Plugins** tab |
 | Cards | How a tool's results are shown (a code card, Markdown) | In the chat, for that tool |
 | Settings | A form of its own | Under the plugin in Settings → Plugins |

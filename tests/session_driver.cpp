@@ -1395,6 +1395,57 @@ static void checkDisplayView() {
 
 // In-app popups (Popup.h): over their window, not windows of their own; Enter, Esc; plain text kept
 // plain; a checkbox under the text; a window not showing gets a native one.
+// A plugin's chat preset sets up the servers it needs that a plugin you have offers (its own first),
+// and says which it set up and which no plugin offers.
+static void checkPresetSetup() {
+    fprintf(stderr, "preset setup\n");
+    const QList<ServerConfig> before = commands::servers();
+    const QString src = QDir::cleanPath(paths::dataDir() + "/../plugin-src/needs");
+    QDir(src).removeRecursively();
+    QDir().mkpath(src);
+    {
+        QFile f(src + "/plugin.json");
+        f.open(QIODevice::WriteOnly);
+        f.write(QJsonDocument(QJsonObject{
+            {"manifest", 1}, {"id", "tester.needs"}, {"name", "Needs tester"}, {"version", "1.0.0"},
+            {"description", "A preset that needs servers."}, {"author", "tester"}, {"license", "MIT"},
+            {"source", "https://example.com/needs"}, {"api", "0.2"},
+            {"contributes", QJsonArray{
+                QJsonObject{{"kind", "tool-server"}, {"version", 1}, {"id", "notes"},
+                            {"server", QJsonObject{{"description", "Notes"}, {"command", "python3"},
+                                                   {"args", QJsonArray{"${PLUGIN_DIR}/notes.py"}}}}},
+                QJsonObject{{"kind", "chat-preset"}, {"version", 1}, {"id", "needs"}, {"title", "Needs things"},
+                            {"servers", QJsonArray{"notes", "nowhere"}}}}}}).toJson());
+    }
+    QString why;
+    const plugins::Candidate cand = plugins::stageFolder(src);
+    const bool installed = cand.error.isEmpty() && plugins::install(cand, &why) && plugins::setOn("tester.needs", true, &why);
+    MainWindow window;
+    window.show();
+    auto *launch = window.findChild<LaunchPage *>();
+    auto *combo = launch ? launch->findChild<QComboBox *>("chatPreset") : nullptr;
+    const int i = combo ? combo->findData(QStringLiteral("tester.needs\nneeds")) : -1;
+    if (i >= 0) {
+        combo->setCurrentIndex(i);
+        emit combo->activated(i);
+    }
+    QString note;
+    for (QLabel *l : launch ? launch->findChildren<QLabel *>("subtle") : QList<QLabel *>())
+        if (l->text().contains("Set up for it"))
+            note = l->text();
+    bool notesSaved = false;
+    for (const ServerConfig &sc : commands::servers())
+        if (sc.name == "notes" && !sc.locations.isEmpty() &&
+            sc.locations.first().args.value(0) == "${PLUGIN:tester.needs}/notes.py")
+            notesSaved = true;
+    check(installed && i >= 0 && notesSaved && note.contains("Set up for it: notes (from the Needs tester plugin)"),
+          "a chat preset sets up a server it needs that a plugin offers, and says so");
+    check(note.contains("no plugin you have offers it, so left out: nowhere"),
+          "...and says which one no plugin offers, left out");
+    commands::setServers(before, &why);
+    plugins::setOn("tester.needs", false, &why);
+}
+
 // MCP tool pinning (include/McpPins.h, python/mcp_pin.py): your servers are started through the
 // proxy, their keys in a file only you can read; a change waiting is asked about in a popup.
 static void checkPinning() {
@@ -3083,6 +3134,7 @@ int main(int argc, char **argv) {
     checkDisplayView();
     checkPopups();
     checkPinning();
+    checkPresetSetup();
     checkShutdown();
 
     QString chatId;

@@ -75,7 +75,7 @@ Offered on the start page (**Start from**) and in a new chat's empty state.
 |---|---|
 | `title`, `description` | As for a command. |
 | `instructions` | Given to the model with the chat's first message, as the app's note (4000). |
-| `servers` | MCP servers (by name) the chat starts with, of those you have set up; others are left out, said so. |
+| `servers` | MCP servers (by name) the chat starts with. One you haven't set up is set up from a plugin you have on that offers a `tool-server` by that name (the preset's own plugin first, then any other), and the start page says which; one no plugin offers is left out, said so. So a preset can use another plugin's server: this example's `findings` comes from the Findings notebook plugin. |
 | `run_code` | Turns **Run code** on. |
 | `system` | The chat's sandbox system, if it exists and its switches are on. |
 | `message` | Put in the input box, for you to edit and send. |
