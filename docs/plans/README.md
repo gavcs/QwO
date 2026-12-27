@@ -10,6 +10,7 @@ The releases ahead, in order. Each has its own living plan in this folder once w
 | **0.2.2** | **Next.** The first real self-update; sandbox GUI apps; per-host network scope; in-app popups | [0.2.2.md](0.2.2.md) |
 | 0.2.3 | "This Mac" host access for every model; plugin signing; MCP tool pinning | [0.2.3.md](0.2.3.md) |
 | 0.3.0 | The UI release: Settings in the main window, scaling, resizable sidebars, smooth transitions | [0.3.0.md](0.3.0.md) |
+| 0.3.1 | Projects: chats grouped around a folder, with instructions and notes every model shares, model switches that keep the thread, and the context inspector | [0.3.1.md](0.3.1.md) (proposed) |
 | 0.3.x / 0.4.0 | Plugin API 1.0; the Windows and macOS VM plugins | not started |
 | then | The backlog, and the ideas from the research below | see below |
 | 1.0.0 | A Linux version (Windows later) | [1.0.0.md](1.0.0.md) |
@@ -35,8 +36,8 @@ Its ideas, ranked, and where each could go (proposed; decided when the release i
 | 6 | **Enforced privacy zones** + a log of where each message went + local tokenizing of identifiers | Core; redactors as plugins | Backlog 9 |
 | 7 | Malware detonation profile on the x86, Wine and Kali boxes | Plugin | With the RE plugin |
 | 8 | Refusal-aware routing: retry a refused security task on a local model | Plugin | With the RE plugin |
-| 9 | Context inspector (what each turn sent, what was cut); paged RE tool output and tool-group toggles | Core; paging in the RE plugin | 0.3.0 or later |
-| 10–13 | Parallel-agent integrator, history import, cross-review, user-owned memory | Plugins | Crowded fields: for completeness, not to lead with |
+| 9 | Context inspector (what each turn sent, what was cut); paged RE tool output and tool-group toggles | Core; paging in the RE plugin | Inspector: 0.3.1 (Projects); paging with the RE plugin |
+| 10–13 | Parallel-agent integrator, history import, cross-review, user-owned memory | Plugins | Crowded fields: for completeness, not to lead with; memory (13) comes as a project's shared notes in 0.3.1 |
 
 Already crowded (don't lead with them): quota meters, side-by-side model comparison, portable memory,
 front ends for parallel agents, redaction proxies. Unsolved by anyone, so QwO shouldn't claim it:
