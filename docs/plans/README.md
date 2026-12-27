@@ -15,6 +15,8 @@ The releases ahead, in order. Each has its own living plan in this folder once w
 | then | The backlog, and the ideas from the research below | see below |
 | 1.0.0 | A Linux version (Windows later) | [1.0.0.md](1.0.0.md) |
 
+**Base work first** (from you, 2026-12-26): the releases up to 0.3.1 make the work easier to do (tools, machines, trust, the UI, projects). Features that start work by themselves (shadow-run approvals with snapshot undo, the overnight queue and quota routing) come in 0.4.0 or later, once the tools they rely on are in place.
+
 ## What makes QwO unique: the research (2026-12-24)
 
 [docs/research/ai-app-complaints-and-gaps.md](../research/ai-app-complaints-and-gaps.md) gathers what
@@ -28,8 +30,8 @@ Its ideas, ranked, and where each could go (proposed; decided when the release i
 
 | # | Idea | Plugin or core | Proposed release |
 |---|---|---|---|
-| 1 | **Shadow-run approvals with snapshot undo**: run a command in a copy-on-write clone first, show its effects on the approval card, keep the snapshot for one-click undo; an audit log comes with it | Core | A "receipts" release after 0.3.0, before the overnight queue (which is only safe with it) |
-| 2 | **Quota router + overnight queue + drift detector** (backlog 7 and 8, with notifications, 5); the queue never answers an approval itself; several accounts per vendor | Core; drift detector as a plugin | Backlog, after 1 |
+| 1 | **Shadow-run approvals with snapshot undo**: run a command in a copy-on-write clone first, show its effects on the approval card, keep the snapshot for one-click undo; an audit log comes with it | Core | 0.4.0 or later, after the base work; before the overnight queue (which is only safe with it) |
+| 2 | **Quota router + overnight queue + drift detector** (backlog 7 and 8, with notifications, 5); the queue never answers an approval itself; several accounts per vendor | Core; drift detector as a plugin | 0.4.0 or later, after 1 |
 | 3 | **Receipts plugin**: re-run tests independently, flag edited tests; RE findings saved only with their command, output and sandbox, hash-chained; a coverage checklist ticked by evidence | Plugin | With cross-model checking (backlog 10) |
 | 4 | **Engagement scope enforced in code** (the host checks every tool call against hosts, ranges and binaries) **+ a "trifecta" meter** (untrusted input, secrets and a way out, all at once) | Plugin declares, host enforces | Builds on 0.2.2's per-host network scope |
 | 5 | **MCP tool pinning**: pin each server's tool definitions, show a diff and block on change; quarantine a repo's `mcp.json`; run stdio servers in boxes | Core; scanners as plugins | 0.2.3 (with plugin signing) |

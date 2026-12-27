@@ -338,6 +338,25 @@ has the rest:
 
 Changes are saved immediately and survive restarts.
 
+**Tool pinning.** A model only ever sees a server's tools as you approved them.
+Each of your servers starts through a small proxy (`python/mcp_pin.py`), for
+every backend: Claude Code, Codex, a local model, workers. The first time a
+server is used, its tools (names, descriptions, what they take) are pinned in
+`mcp_pins.json` in the data folder; you added the server, so that counts as
+approving it. If it later adds a tool or changes one (a new line in a
+description is how a server can slip the model instructions), none of its
+tools are offered and a call is refused, until you answer the popup that shows
+what changed, before and after: **Approve the change**, or **Keep it blocked**
+(the default; that same change isn't asked about again). Approving works in a
+running chat. A tool that goes away is fine. A server you edit (another command
+or address) is pinned afresh. Its settings, keys included, reach the proxy in a
+file only you can read, never on a command line. QwO's own servers (the code
+runner, workers, the files server) aren't pinned: they change only with QwO.
+Only tools go through the proxy for now, not a server's resources or prompts.
+Nothing else starts servers: Claude Code runs with only the session's servers
+(`--strict-mcp-config`, in an empty folder), Codex without your own config
+(`--ignore-user-config`), so a repository's own `mcp.json` is never used.
+
 ### File format
 
 The file uses the same `mcpServers` layout as other MCP clients:
@@ -1208,6 +1227,7 @@ probes.
 | `vm/` (Swift) | `aiconsole-vm`: one program in a lightweight Linux VM of its own (Apple's Containerization), for the code runner; it also fetches the kernel. |
 | `python/sandbox.py`, `python/mcp_sandbox.py` | The code runner: one run in an Apple container, Docker or Seatbelt (the profile, limits, clean-up), and the MCP server that asks you (through files in the chat's `approvals/` folder) before each run. Each sandbox is a `Backend` in `sandbox.py`, and what a run may ask for goes by what its backend can do. |
 | `python/netscope.py`, `python/display.py`, `python/docker_job.py`, `vm/netfwd/` | The network scope's proxy (and a job's own, `netscope.py serve`); GUI programs' screen (Xvnc in the box, screenshots); a Docker job's helper on this Mac (ends it with QwO and on Stop, serves its screen through `docker exec`, removes a scope's relay and network); `netfwd`, the small static Linux program that carries the proxy and the screen into and out of a box. |
+| `python/mcp_pin.py`, `include/McpPins.h` | MCP tool pinning: the proxy each of your servers starts through (it pins a server's tools, blocks it when they change, and offers them again once approved), and the app's side (wrapping the session's servers, the popup that asks you, the pins file). |
 | `python/sandbox_systems.json`, `python/sandbox_switches.json` | The code runner's Linux systems and its opt-in switches (Settings → Sandbox), read by both the app and `sandbox.py`. |
 | `python/ghidra_bridge.py` | Runs the Reverse engineering plugin's `ghidra_bridge.py` (which starts the GhidraMCP bridge pointed at one specific Ghidra), for Ghidra servers set up before it moved into the plugin. |
 | `presets/*.json` | Ready-made server entries offered in the Add dialog. |

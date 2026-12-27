@@ -126,6 +126,14 @@ Requires the same toolchain as the app (Qt 6 via Homebrew, `clang++`) plus a
   plain HTTP to a stand-in server in scope, refusals (a host or port out of
   scope, a name that resolves to this Mac), the Unix socket, the ledger and its
   summary, and `serve` (a job's own proxy: on 127.0.0.1 too, ending with its job).
+- **`pin_checks.py`** — MCP tool pinning (`python/mcp_pin.py`) between a client and
+  **`fake_mcp_tools.py`** (a stand-in server whose tools are a file the checks change, and which says when
+  they change): first use pins (a file only you can read); a changed or added tool blocks the server (no
+  tools, calls refused, approval asked with each field before and after); approving offers the tools in
+  the same chat and tells the client; a change the server announces mid-chat is caught; declined isn't
+  asked again; a removed tool is fine; an edited server is pinned afresh. The walk-through checks the
+  app's side: your servers wrapped (keys only in a file you alone can read, QwO's own left alone), and the
+  popup (what changed as plain text, Approve, Enter keeping it blocked, not asked twice).
 - **`display_checks.py`** — GUI programs (`python/display.py`): screenshots of
   **`fake_vnc.py`** (a stand-in display, also one that answers in parts), the
   display job's script, an Apple container job's screen, owner, Stop and

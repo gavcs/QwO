@@ -14,6 +14,7 @@
 #include <QStringList>
 #include "Commands.h"
 #include "Contributions.h"
+#include "McpPins.h"
 
 // ---------------------------------------------------------------------------
 // The user's MCP servers.
@@ -679,7 +680,7 @@ inline QString writeSessionConfig(const LaunchConfig &c, const QString &historyP
             continue;
         if (const McpTool *t = findTool(choice.name))
             if (const ToolLocation *l = t->location(choice.location))
-                servers.append(l->mcpServer);
+                servers.append(pins::pinnedEntry(l->mcpServer));   // its tools only as you approved them
     }
     if (c.runCode && c.mode == LaunchConfig::PromptMode::Chat && !historyPath.isEmpty())
         servers.append(codeRunnerServer(historyPath));   // before the delegate: workers get it too

@@ -5,6 +5,8 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QPlainTextEdit>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -38,6 +40,7 @@
 #include "PluginHost.h"
 #include "PluginIndex.h"
 #include "Commands.h"
+#include "McpPins.h"
 #include "LaunchPage.h"
 #include "McpServers.h"
 #include "ProcessPage.h"
@@ -243,6 +246,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     m_railRecent->setSpacing(6);
     railLayout->addLayout(m_railRecent);
     railLayout->addStretch(1);
+    // An MCP server whose tools changed is blocked by its proxy (python/mcp_pin.py) until you answer.
+    QDir().mkpath(pins::pendingDir());
+    auto *pinWatch = new QFileSystemWatcher({pins::pendingDir()}, this);
+    connect(pinWatch, &QFileSystemWatcher::directoryChanged, this,
+            [this] { QTimer::singleShot(300, this, &MainWindow::askPinChanges); });
+    QTimer::singleShot(1500, this, &MainWindow::askPinChanges);   // (one left from before)
     // Chats drop off the rail as they get older than the setting, also while nothing else happens.
     auto *railTimer = new QTimer(this);
     railTimer->setInterval(5 * 60 * 1000);
@@ -998,4 +1007,49 @@ void MainWindow::deleteSession(const SessionRecord &record) {
     }
     history::remove(record);
     refreshSessions();
+}
+
+void MainWindow::askPinChanges() {
+    if (m_askingPins)
+        return;
+    m_askingPins = true;
+    QSet<QString> answered;
+    for (;;) {
+        QList<pins::Change> changes;
+        for (const pins::Change &c : pins::waiting())
+            if (!answered.contains(c.file))
+                changes << c;
+        if (changes.isEmpty())
+            break;
+        for (const pins::Change &c : std::as_const(changes)) {
+            answered.insert(c.file);
+            auto *box = new QPlainTextEdit;
+            box->setObjectName("pinChanges");
+            box->setReadOnly(true);
+            box->setPlainText(pins::details(c));    // the server's own text: shown as it is
+            box->setMinimumHeight(200);
+            popup::Choice how;
+            how.def = 1;                            // Enter keeps it blocked
+            how.escape = 1;
+            how.extra = box;
+            how.format = Qt::PlainText;
+            const int answer = popup::choose(
+                this, QStringLiteral("“%1” changed its tools").arg(c.server),
+                QStringLiteral("The MCP server “%1” changed its tools since you approved them (%2). No model can "
+                               "use any of its tools until you approve the change.\n\nRead what changed: a "
+                               "tool's description is what the model follows, so new instructions in one can turn "
+                               "it against you.").arg(c.server, pins::summary(c)),
+                {QStringLiteral("Approve the change"), QStringLiteral("Keep it blocked")}, how);
+            delete box;
+            if (answer == 0) {
+                QString error;
+                if (!pins::approve(c, &error))
+                    popup::warning(this, QStringLiteral("MCP server"),
+                                   QStringLiteral("Could not save the approval: %1").arg(error));
+            } else {
+                pins::decline(c);
+            }
+        }
+    }
+    m_askingPins = false;
 }

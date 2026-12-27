@@ -267,6 +267,12 @@ if "$PYTHON" "$TESTS/display_checks.py" "$ROOT" "$TMP/display" > "$TMP/display_c
 then ok "$(grep -c '^  ok' "$TMP/display_checks.log") display checks (screenshots, the display job, its socket only yours)"
 else bad "display checks"; grep -E "FAILED|Error|error" "$TMP/display_checks.log" | head -10; fi
 
+echo "== MCP tool pinning: a server's tools only as you approved them =="
+mkdir -p "$TMP/pins"
+if "$PYTHON" "$TESTS/pin_checks.py" "$ROOT" "$TMP/pins" > "$TMP/pin_checks.log" 2>&1
+then ok "$(grep -c '^  ok' "$TMP/pin_checks.log") pinning checks (first use pins; a change blocks and asks; approval mid-chat)"
+else bad "pinning checks"; grep -E "FAILED|Error|error" "$TMP/pin_checks.log" | head -10; fi
+
 echo "== plugins: the Python library (sdk/python) =="
 mkdir -p "$TMP/sdk"
 if "$PYTHON" "$TESTS/sdk_checks.py" "$ROOT" "$TMP/sdk" > "$TMP/sdk_checks.log" 2>&1
@@ -342,7 +348,8 @@ else
     DRIVER_RC=$?
     { kill "$SRV" && wait "$SRV"; } 2>/dev/null; SRV=""
     if [ "$DRIVER_RC" -eq 0 ]; then ok "settings, closing stops what was started, start, leave, switch model and effort, continue, stop a reply, script run, restart, reopen"
-    else bad "session walk-through (driver exit $DRIVER_RC)"; grep -E "FAILED|timed out" "$TMP/session_driver.log"; fi
+    else bad "session walk-through (driver exit $DRIVER_RC)"; grep -E "FAILED|timed out" "$TMP/session_driver.log"
+         echo "  (its last lines:)"; tail -6 "$TMP/session_driver.log" | sed 's/^/    /'; fi
 
     if "$PYTHON" - "$TMP/history/$CHAT_ID" "$TMP/model_cap.json" "$TMP/claude_cap.json" <<'PY' 2>>"$TMP/driver.log" | grep -q ASSERTS_OK
 import sys, json, glob, os
