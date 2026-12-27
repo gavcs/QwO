@@ -7,8 +7,8 @@ The releases ahead, in order. Each has its own living plan in this folder once w
 |---|---|---|
 | 0.2.0 | First release from CI: plugins, the plugin index, the QwO name | released |
 | 0.2.1 | App updates; Settings → Plugins fixes | [0.2.1.md](0.2.1.md) (released as a draft; you publish) |
-| **0.2.2** | **Next.** The first real self-update; sandbox GUI apps; per-host network scope; in-app popups | [0.2.2.md](0.2.2.md) |
-| 0.2.3 | "This Mac" host access for every model; plugin signing; MCP tool pinning | [0.2.3.md](0.2.3.md) |
+| 0.2.2 | The first real self-update; sandbox GUI apps; per-host network scope; in-app popups | released ([0.2.2.md](0.2.2.md)) |
+| **0.2.3** | **Next.** "This Mac" host access for every model; plugin signing; MCP tool pinning | [0.2.3.md](0.2.3.md) |
 | 0.3.0 | The UI release: Settings in the main window, scaling, resizable sidebars, smooth transitions | [0.3.0.md](0.3.0.md) |
 | 0.3.1 | Projects: chats grouped around a folder, with instructions and notes every model shares, model switches that keep the thread, and the context inspector | [0.3.1.md](0.3.1.md) (proposed) |
 | 0.3.x / 0.4.0 | Plugin API 1.0; the Windows and macOS VM plugins | not started |
