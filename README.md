@@ -561,8 +561,9 @@ closed panel, the card's while the larger view is open) asks for none.
   chat) asks you once, then no run of the chat asks at all: not for the
   network, root, powers, one of your folders, or root in Docker. Runs still
   happen in the sandbox with what they ask for, and show on the Runs tab. While
-  it's on, the chat's header says **⚠ danger mode :P**; click it to turn it off
-  (or use Ask again).
+  it's on, the chat's header says **⚠ danger mode :P**, and the button on the
+  Chat tab says **Turn off danger mode :P**: either turns it off (so does Ask
+  again).
 - **Ask again** on the Chat tab goes back to asking for every run.
 
 A request nobody answers is dropped after 15 minutes; stopping the reply

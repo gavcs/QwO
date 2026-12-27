@@ -300,11 +300,7 @@ ChatPage::ChatPage(QWidget *parent) : QWidget(parent) {
     m_dangerBadge->setToolTip("Every run of this chat goes ahead without asking, even one that wants one of your "
                               "folders or root in Docker. Click to turn it off: runs ask you again.");
     m_dangerBadge->hide();
-    connect(m_dangerBadge, &QPushButton::clicked, this, [this] {
-        if (!m_messagesPath.isEmpty())
-            QFile::remove(commands::codeRunnerPaths(m_messagesPath).allowFile);
-        drawRunCode();
-    });
+    connect(m_dangerBadge, &QPushButton::clicked, this, [this] { turnOffDanger(); });
     auto *headerRow = new QHBoxLayout;
     headerRow->addWidget(back);
     headerRow->addWidget(m_header, 1);
@@ -606,10 +602,13 @@ ChatPage::ChatPage(QWidget *parent) : QWidget(parent) {
     m_danger = new QPushButton("danger mode :P");
     m_danger->setObjectName("dangerMode");
     m_danger->setFlat(true);
-    m_danger->setToolTip("No run of this chat asks you at all, not even one that wants one of your folders or "
-                         "root in Docker. Runs still happen in the sandbox, with what they ask for, and show on "
-                         "the Runs tab. The header says it's on; click it there, or Ask again, to turn it off.");
-    connect(m_danger, &QPushButton::clicked, this, [this] { turnOnDanger(); });
+    // One switch: it turns danger mode on, and while it's on it says so and turns it off (drawRunCode).
+    connect(m_danger, &QPushButton::clicked, this, [this] {
+        if (allowMode().value("mode").toString() == QLatin1String("danger"))
+            turnOffDanger();
+        else
+            turnOnDanger();
+    });
     m_openWorkspace = new QPushButton("Show workspace");
     m_openWorkspace->setObjectName("openWorkspace");
     m_openWorkspace->setFlat(true);
@@ -2598,7 +2597,14 @@ void ChatPage::drawRunCode() {
     m_askAgain->setVisible(on && (how == QLatin1String("like") || how == QLatin1String("all") ||
                                   how == QLatin1String("danger")));
     m_allowAll->setVisible(on && how != QLatin1String("all") && how != QLatin1String("danger"));
-    m_danger->setVisible(on && how != QLatin1String("danger"));
+    m_danger->setVisible(on);
+    const bool danger = how == QLatin1String("danger");
+    m_danger->setText(danger ? QStringLiteral("Turn off danger mode :P") : QStringLiteral("danger mode :P"));
+    m_danger->setToolTip(danger ? QStringLiteral("Runs of this chat ask you again, as before danger mode")
+                                : QStringLiteral("No run of this chat asks you at all, not even one that wants one "
+                                                 "of your folders or root in Docker. Runs still happen in the "
+                                                 "sandbox, with what they ask for, and show on the Runs tab. Click "
+                                                 "here again, or the header's ⚠ danger mode :P, to turn it off."));
     m_dangerBadge->setVisible(on && how == QLatin1String("danger"));
     m_openWorkspace->setVisible(on && QFileInfo(p.workspace).isDir());
     // The chat's system: the model chooses, or the one you set (sandbox_system.json).
@@ -3503,6 +3509,12 @@ void ChatPage::setAllowMode(const QJsonObject &mode) {
     drawRunCode();
 }
 
+void ChatPage::turnOffDanger() {
+    if (!m_messagesPath.isEmpty() && allowMode().value("mode").toString() == QLatin1String("danger"))
+        QFile::remove(commands::codeRunnerPaths(m_messagesPath).allowFile);
+    drawRunCode();
+}
+
 bool ChatPage::turnOnDanger() {
     if (m_messagesPath.isEmpty())
         return false;
@@ -3513,7 +3525,7 @@ bool ChatPage::turnOnDanger() {
                           "No run of this chat will ask you again, whatever it asks for: the network, root, "
                           "special powers, one of your folders (read and write), root in Docker.\n\n"
                           "Runs still happen in the sandbox and show on the Runs tab. The chat's header says it's "
-                          "on; click it there to turn it off.",
+                          "on; click it there, or Turn off danger mode :P here, to turn it off.",
                           {"Turn it on", "Cancel"}, how) != 0)
             return false;
         setAllowMode(QJsonObject{{"mode", "danger"}});

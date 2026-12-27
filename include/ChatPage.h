@@ -194,7 +194,8 @@ private:
     void openScreen(const QString &socket, const QString &title, bool beside);   // DisplayOverlay
     void checkApprovals();                    // new requests -> cards; gone ones -> "no longer waiting"
     enum class Grant { Once, LikeThis, All, Danger };
-    bool turnOnDanger();                      // asks once; danger mode :P: no run asks at all
+    bool turnOnDanger();                 // asks once; danger mode :P: no run asks at all
+    void turnOffDanger();                // runs ask again (the allow file goes)
     void answerApproval(const QString &id, bool allow, Grant grant);
     QJsonObject allowMode() const;            // the chat's approval mode (sandbox_allow.json)
     void setAllowMode(const QJsonObject &mode);

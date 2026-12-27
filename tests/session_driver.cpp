@@ -1825,12 +1825,24 @@ static void checkCodeRunner() {
     if (dangerInChat)
         dangerInChat->click();
     auto *badge = chat.findChild<QPushButton *>("dangerBadge");
+    auto *dangerButton = chat.findChild<QPushButton *>("dangerMode");
     check(dangerInChat && readJson(p.approvals + "/r1c.answer.json")["decision"] == "allow" &&
               readJson(p.allowFile)["mode"] == "danger" && badge && !badge->isHidden() &&
-              chat.findChild<QPushButton *>("dangerMode") && chat.findChild<QPushButton *>("dangerMode")->isHidden(),
-          "danger mode :P, from a run in the chat (one that wants a folder): it goes ahead, and the header says it's on");
+              dangerButton && !dangerButton->isHidden() && dangerButton->text() == "Turn off danger mode :P",
+          "danger mode :P, from a run in the chat (one that wants a folder): it goes ahead, the header says it's "
+          "on, and its button on the Chat tab now turns it off");
     badge->click();
-    check(!QFile::exists(p.allowFile) && badge->isHidden(), "...and clicking the header's badge turns it off");
+    check(!QFile::exists(p.allowFile) && badge->isHidden() && dangerButton->text() == "danger mode :P",
+          "...and clicking the header's badge turns it off");
+    // On again from the Chat tab's button, then off with the same button (no question to turn it off).
+    QTimer::singleShot(200, [] { clickButton(dialogNow(), "Turn it on"); });
+    dangerButton->click();
+    const bool onAgain = readJson(p.allowFile)["mode"] == "danger" && !badge->isHidden() &&
+                         dangerButton->text() == "Turn off danger mode :P";
+    dangerButton->click();
+    check(onAgain && !QFile::exists(p.allowFile) && badge->isHidden() && dangerButton->text() == "danger mode :P" &&
+              !dialogNow(),
+          "the Chat tab's danger mode :P turns it on (after one question), and the same button turns it off");
     QFile::remove(p.approvals + "/r1c.json");
     QFile::remove(p.approvals + "/r1c.answer.json");
     // A screenshot the model took of a GUI program's screen shows in the chat.
