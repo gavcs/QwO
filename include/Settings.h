@@ -13,7 +13,7 @@
 #include <QStringList>
 #include <algorithm>
 
-#define AI_CONSOLE_VERSION "0.2.1"
+#define AI_CONSOLE_VERSION "0.2.2"
 
 // ---------------------------------------------------------------------------
 // What differs from one machine to the next: which providers answer (Claude

@@ -119,6 +119,19 @@ Requires the same toolchain as the app (Qt 6 via Homebrew, `clang++`) plus a
   network, limits, user id, mounts, and exactly the powers it was allowed: in
   Docker a power means root with only that power), the order Automatic tries them in, and
   what is said when one can't be used. Neither starts a container or a VM.
+  A network scope in Docker: the box on an internal network of its own, the
+  relay box (its user, its powers, what it passes on), both removed afterwards.
+- **`netscope_checks.py`** — the network scope's proxy (`python/netscope.py`):
+  scopes read (hosts, `*.` subdomains, ports, ranges, IPv6, `*`), CONNECT and
+  plain HTTP to a stand-in server in scope, refusals (a host or port out of
+  scope, a name that resolves to this Mac), the Unix socket, the ledger and its
+  summary, and `serve` (a job's own proxy: on 127.0.0.1 too, ending with its job).
+- **`display_checks.py`** — GUI programs (`python/display.py`): screenshots of
+  **`fake_vnc.py`** (a stand-in display, also one that answers in parts), the
+  display job's script, an Apple container job's screen, owner, Stop and
+  take-over (stand-in helper), a scoped job's own proxy, and Docker's: the job
+  under its helper (`python/docker_job.py`) in a scoped box, its screen through
+  `docker exec`, Stop, and QwO going.
 - **`sdk_checks.py`** — the plugin library (`sdk/python`, `aiconsole_plugin`):
   the protocol's framing and handshake, concurrency, errors, timeouts, every
   widget, outcomes, calls to the app, manifests good and refused, the check CLI

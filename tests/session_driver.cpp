@@ -1962,7 +1962,10 @@ static void checkCodeRunner() {
 
     // A run allowed after nobody waits for it any more: its report comes in a file, onto its card.
     writeRequest(p.approvals, "r6", {});
-    waitFor([&] { return card(&chat, "r6") != nullptr; }, 5000);
+    if (!waitFor([&] { return card(&chat, "r6") != nullptr; }, 10000)) {
+        check(false, "a run's report left in a file reaches its card (its card never came)");
+        return;
+    }
     card(&chat, "r6")->findChild<QPushButton *>("approveOnce")->click();
     QFile::remove(p.approvals + "/r6.json");
     QFile::remove(p.approvals + "/r6.answer.json");

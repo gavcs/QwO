@@ -923,7 +923,10 @@ started from) stops everything the app started:
 - services behind MCP servers that were started with their **Start** button,
   on this Mac or over ssh, and the ssh tunnels to them;
 - the model server, if **Start server** started it, with everything it
-  started in turn.
+  started in turn;
+- the code runner's background jobs and GUI programs, in an Apple container
+  or Docker: their helper on this Mac watches QwO, so they end within a second
+  or so even if QwO is killed outright or crashes.
 
 What you started yourself is not touched: a model server from a terminal, or a
 service that was already running when the app first looked. If the app is
@@ -995,6 +998,11 @@ folder the first time the app starts (nothing already there is overwritten).
   is not a virtual machine: a run shares this Mac's kernel; Docker runs it in
   one Linux VM shared by its containers; an Apple container is a VM of its own
   for each run. What you allow on a card (the network, a folder) it really gets.
+  A network scope's proxy listens on this Mac's 127.0.0.1 for Seatbelt and
+  Docker runs, so other programs of yours could reach it while a run is going;
+  it lets anything that does reach only that run's hosts. **danger mode :P**
+  lets every run of the chat go ahead without asking: the sandbox still holds
+  each run, with what it asked for.
 - An API key entered in Settings is stored as plain text in `settings.json`.
 - Conversations, including attached images and tool results, are stored
   unencrypted in the data folder.
