@@ -1777,6 +1777,136 @@ static void checkPluginIndex() {
     }
     plugins::remove("tester.indexed", false, &why);
 
+    // Signed plugins: the author's SSH key in the index, a signature for each version.
+    {
+        const QString keygen = pluginindex::sshKeygen();
+        const auto key = [&](const QString &name) {
+            QProcess::execute(keygen, {"-q", "-t", "ed25519", "-N", "", "-C", "author", "-f", root + "/" + name});
+            QFile pub(root + "/" + name + ".pub");
+            pub.open(QIODevice::ReadOnly);
+            return QString::fromUtf8(pub.readAll()).trimmed();
+        };
+        const auto sign = [&](const QString &name, const QString &zip) {
+            QFile::remove(zip + ".sig");
+            QProcess::execute(keygen, {"-Y", "sign", "-q", "-f", root + "/" + name, "-n", "qwo-plugin", zip});
+            QFile sig(zip + ".sig");
+            sig.open(QIODevice::ReadOnly);
+            return QString::fromUtf8(sig.readAll());
+        };
+        const QString keyA = key("keyA"), keyB = key("keyB");
+        const QString sigA1 = sign("keyA", zip1), sigA2 = sign("keyA", zip2), sigB2 = sign("keyB", zip2);
+        const auto signedEntry = [&](const QJsonArray &versions, const QStringList &signers) {
+            QJsonObject e{{"id", "tester.indexed"}, {"name", "Indexed"}, {"description", "From an index."},
+                          {"author", "tester"}, {"license", "MIT"}, {"source", "https://example.com/indexed"},
+                          {"versions", versions}};
+            if (!signers.isEmpty())
+                e["signers"] = QJsonArray::fromStringList(signers);
+            return QJsonDocument(QJsonObject{{"index", 1}, {"name", "Test index"}, {"plugins", QJsonArray{e}}}).toJson();
+        };
+        const auto signedVersion = [&](const QString &v, const QString &zip, const QString &sig) {
+            QJsonObject o = version(v, zip, plugins::sha256Of(zip));
+            if (!sig.isEmpty())
+                o["signature"] = sig;
+            return o;
+        };
+        const auto installWith = [&](const QByteArray &index, QString *pageText) {
+            write(indexFile, index);
+            PluginBrowser browser(&panel);
+            waitFor([&] { return browser.entries().size() == 1; }, 10000);
+            QTimer::singleShot(300, [pageText] {
+                if (QWidget *box = QApplication::activeModalWidget()) {
+                    for (QLabel *l : box->findChildren<QLabel *>())
+                        *pageText += l->text() + '\n';
+                    for (QTextEdit *t : box->findChildren<QTextEdit *>())
+                        *pageText += t->toPlainText() + '\n';
+                    for (QPushButton *b : box->findChildren<QPushButton *>())
+                        if (b->text() == "Install" || b->text() == "Update")
+                            b->click();
+                }
+            });
+            const auto stamp = [] {
+                plugins::Plugin p;
+                return plugins::find("tester.indexed", &p) ? p.installed + ' ' + p.m.version : QString();
+            };
+            const QString before = stamp();
+            browser.install(browser.entries().first());
+            auto *state = browser.findChild<QLabel *>("browserState");
+            QString said;
+            waitFor([&] {
+                if (stamp() != before && !stamp().isEmpty())
+                    said = QStringLiteral("Installed");
+                else if (state->text().contains(": "))
+                    said = state->text();
+                return !said.isEmpty();
+            }, 10000);
+            return said;
+        };
+        QString page;
+        const QString first = installWith(signedEntry({signedVersion("0.1.0", zip1, sigA1)}, {keyA}), &page);
+        const QString fpA = pluginindex::signerOf("tester.indexed");
+        check(first.startsWith("Installed") && fpA.startsWith("SHA256:") &&
+                  page.contains("Signed by its author's key " + fpA + ", checked."),
+              "signing: a signed version installs once its signature is good; the install page says whose key, "
+              "and the key is remembered");
+        QString unused;
+        const QString forged = installWith(signedEntry({signedVersion("0.2.0", zip2, sigA1)}, {keyA}), &unused);
+        check(forged.contains("its signature isn't good"), "...a signature that isn't of the download is refused");
+        const QString missing = installWith(signedEntry({signedVersion("0.2.0", zip2, QString())}, {keyA}), &unused);
+        check(missing.contains("the index has no signature for this version"),
+              "...a version of a signed plugin without a signature is refused");
+        const QString otherKey = installWith(signedEntry({signedVersion("0.2.0", zip2, sigB2)}, {keyB}), &unused);
+        const QString unsignedNow = installWith(signedEntry({signedVersion("0.2.0", zip2, QString())}, {}), &unused);
+        plugins::Plugin p;
+        plugins::find("tester.indexed", &p);
+        check(otherKey.contains("signed with another key") && unsignedNow.contains("this version isn't signed") &&
+                  p.m.version == "0.1.0",
+              "...an update signed with another key than the one you have, or not signed, is refused");
+        const QString update = installWith(signedEntry({signedVersion("0.2.0", zip2, sigA2)}, {keyA}), &unused);
+        plugins::find("tester.indexed", &p);
+        check(update.startsWith("Installed") && p.m.version == "0.2.0" && pluginindex::signerOf("tester.indexed") == fpA,
+              "...and one signed with the same key installs");
+        QStringList bad;
+        pluginindex::parse(R"({"index": 1, "plugins": [{"id": "a.b", "name": "B", "source": "https://e", "signers": ["ssh-rsa AAAA"],
+            "versions": [{"version": "1.0.0", "api": "0.2", "url": "https://e/x.zip", "sha256": ")" + QString(64, 'a').toUtf8() +
+                           R"(", "size": 1}]}]})", "bad", &bad);
+        check(bad.size() == 1 && bad.first().contains("isn't an ed25519 SSH key"),
+              "...an entry whose signing keys can't be read is left out (not made unsigned)");
+
+        // Withdrawn: never offered; the one you have is said, and turned off when it's for its security.
+        plugins::setOn("tester.indexed", true, &why);
+        QJsonObject v2 = signedVersion("0.2.0", zip2, sigA2);
+        v2["withdrawn"] = "It runs commands it reads from the network.";
+        v2["security"] = true;
+        write(indexFile, signedEntry({v2, signedVersion("0.1.0", zip1, sigA1)}, {keyA}));
+        QFile idx(indexFile);
+        idx.open(QIODevice::ReadOnly);
+        const QList<pluginindex::Entry> withdrawnIndex = pluginindex::parse(idx.readAll(), QUrl::fromLocalFile(indexFile).toString(), &problems);
+        const QList<pluginindex::Withdrawn> w = pluginindex::withdrawn(withdrawnIndex);
+        check(!withdrawnIndex.isEmpty() && withdrawnIndex.first().best() && withdrawnIndex.first().best()->version == "0.1.0" &&
+                  w.size() == 1 && w.first().version.security,
+              "withdrawn: a withdrawn version is never offered, and the one you have is found");
+        MainWindow window;
+        window.show();
+        QString said;
+        bool offFirst = false;
+        QTimer::singleShot(300, [&] {
+            if (QWidget *d = dialogNow()) {
+                said = dialogText(d);
+                plugins::Plugin now;
+                plugins::find("tester.indexed", &now);
+                offFirst = !now.on;
+                clickButton(d, "Turn it back on");
+            }
+        });
+        window.sayWithdrawn(w, {});
+        plugins::find("tester.indexed", &p);
+        check(offFirst && said.contains("It runs commands it reads from the network.") &&
+                  said.contains("withdrawn for its security, so QwO turned it off") && p.on,
+              "...withdrawn for its security, it is turned off at once and said, and Turn it back on turns it on");
+        check(pluginindex::withdrawn(withdrawnIndex).isEmpty(), "...and it is said only once");
+        plugins::remove("tester.indexed", false, &why);
+    }
+
     if (qEnvironmentVariableIsSet("QWO_NETWORK_TESTS")) {
         // The real thing: QwO's index entry for the Reverse engineering plugin, downloaded from GitHub.
         pluginindex::setIndexes({QUrl::fromLocalFile(QString::fromLocal8Bit(qgetenv("AI_CONSOLE_PYTHON_DIR")) +

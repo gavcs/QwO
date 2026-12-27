@@ -7,16 +7,25 @@
 #include "Plugins.h"
 
 // Plugin indexes (docs/plugins.md, phase 4): JSON lists of plugins, each version with where to
-// download it and its SHA-256. The app fetches an index only when you browse plugins, and once a
-// day to say which installed plugins have a newer version (that can be turned off); it sends
-// nothing but the request. A download is installed only if its SHA-256 is the index's, and only
-// after its install page, like any other archive. What an index is and says:
+// download it and its SHA-256. The app fetches an index only when you browse plugins, and every 6
+// hours (at launch and while it stays open) to say which installed plugins have a newer version, or
+// one withdrawn (that can be turned off); it sends nothing but the request. A download is installed
+// only if its SHA-256 is the index's, and its signature good when the plugin lists signing keys, and
+// only after its install page, like any other archive. What an index is and says:
 //
 //   {"index": 1, "name": "QwO plugins",
 //    "plugins": [{"id": "gavcs.reverse-engineering", "name", "description", "author", "license",
 //                 "source": "https://…", "reviewed": "2026-12-23",
+//                 "signers": ["ssh-ed25519 AAAA… author"],              (optional: its signing keys)
 //                 "versions": [{"version": "0.2.0", "api": "0.2", "app": ">=0.1.0",
-//                               "url": "https://…/v0.2.0.tar.gz", "sha256": "…", "size": 17203}]}]}
+//                               "url": "https://…/v0.2.0.tar.gz", "sha256": "…", "size": 17203,
+//                               "signature": "-----BEGIN SSH SIGNATURE-----…",  (of the download)
+//                               "withdrawn": "why", "security": true}]}]}       (optional)
+//
+// Signatures are SSH signatures (`ssh-keygen -Y sign -n qwo-plugin`, index/sign.sh), checked with
+// the system's ssh-keygen. The key a plugin was installed with is remembered: an update signed by
+// another key, or not signed when it was, isn't installed. A withdrawn version is never offered;
+// one installed is said once, and turned off at once when the withdrawal is for its security.
 //
 // An entry being listed means whoever keeps that index reviewed that version; the app trusts it no
 // further than that. Indexes and these choices are kept in plugins.json.
@@ -27,13 +36,18 @@ inline QString officialIndex() { return QStringLiteral("https://raw.githubuserco
 struct Version {
     QString version, api, app, url, sha256;
     qint64 size = 0;
+    QString signature;                  // its SSH signature (armoured), if the plugin is signed
+    QStringList signers;                // the plugin's signing keys (from its entry)
+    QString withdrawn;                  // why the index withdrew it ("" = it didn't)
+    bool security = false;              // ...for its security
 };
 
 struct Entry {
     QString id, name, description, author, license, source, reviewed;
+    QStringList signers;                // "ssh-ed25519 AAAA…" (none: not signed)
     QString index;                      // the index it is from
     QList<Version> versions;            // newest first
-    // The newest version this app can install (its plugin API and app version), or nullptr.
+    // The newest version this app can install (its plugin API and app version, not withdrawn), or nullptr.
     const Version *best() const;
 };
 
@@ -48,7 +62,7 @@ QStringList indexes();
 bool setIndexes(const QStringList &urls, QString *error);
 bool checksUpdates();
 bool setChecksUpdates(bool on, QString *error);
-bool dueForCheck();                     // the daily check: on, and not in the last 24 hours
+bool dueForCheck();                     // the check: on, and not in the last 6 hours
 bool markChecked(const QJsonObject &updates, QString *error);   // when, and what was newer
 QJsonObject knownUpdates();             // {id: {"version", "index"}} from the last check
 
@@ -64,10 +78,31 @@ QList<Update> updates(const QList<Entry> &entries);
 // list one id, and what went wrong with each that couldn't be read.
 void fetch(const QStringList &urls, std::function<void(const QList<Entry> &, const QStringList &errors)> done);
 
-// Download a version to the staging folder: `done` gets the file (its SHA-256 is the index's) or
-// why not. `progress` gets bytes so far. At most the plugin size limit.
+// Download a version to the staging folder: `done` gets the file (its SHA-256 is the index's, its
+// signature good when its plugin is signed) and the signing key's fingerprint ("" when unsigned),
+// or why not. `progress` gets bytes so far. At most the plugin size limit.
 void download(const Version &v, std::function<void(qint64 received, qint64 total)> progress,
-              std::function<void(const QString &file, const QString &error)> done);
+              std::function<void(const QString &file, const QString &error, const QString &signer)> done);
+
+// The signature of `file` checked against `v`'s keys: "" if good (and *signer its key's
+// fingerprint, SHA256:…), or why not. A version of an unsigned plugin is fine, *signer "".
+QString checkSignature(const QString &file, const Version &v, QString *signer);
+QString sshKeygen();                    // the system's ssh-keygen ("" if none)
+
+// The key a plugin was installed with ("" = unsigned or not known), and remembering it.
+QString signerOf(const QString &id);
+bool rememberSigner(const QString &id, const QString &fingerprint, QString *error);
+// Why an update can't be installed because of who signed it ("" = it can).
+QString signerRefusal(const QString &id, const QString &newSigner);
+
+// Installed plugins whose installed version an index withdrew, not yet said.
+struct Withdrawn {
+    plugins::Plugin plugin;
+    Entry entry;
+    Version version;
+};
+QList<Withdrawn> withdrawn(const QList<Entry> &entries);
+bool markSaid(const QString &id, const QString &version, QString *error);   // said once
 
 // After it was installed from an index: where it came from (for updates), in its record.
 bool rememberIndex(const QString &id, const QString &index, QString *error);

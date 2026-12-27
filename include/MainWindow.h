@@ -1,4 +1,5 @@
 #pragma once
+#include "PluginIndex.h"
 #include <QHash>
 #include <QMainWindow>
 #include "History.h"
@@ -36,6 +37,8 @@ class UpdateBar;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    // An installed plugin version its index withdrew: said once; for its security, turned off first.
+    void sayWithdrawn(const QList<pluginindex::Withdrawn> &list, const QJsonObject &updates);
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
 

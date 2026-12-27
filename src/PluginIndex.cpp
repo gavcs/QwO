@@ -9,6 +9,9 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QRegularExpression>
 #include <QTimer>
 #include <QUrl>
@@ -40,7 +43,7 @@ const Version *Entry::best() const {
     for (const Version &v : versions) {
         const bool appOk = !v.app.startsWith(QLatin1String(">=")) ||
                            plugins::compareVersions(plugins::appVersion(), v.app.mid(2).trimmed()) >= 0;
-        if (plugins::apis().contains(v.api) && appOk)
+        if (plugins::apis().contains(v.api) && appOk && v.withdrawn.isEmpty())
             return &v;
     }
     return nullptr;
@@ -82,11 +85,33 @@ QList<Entry> parse(const QByteArray &json, const QString &indexUrl, QStringList 
             *problems << QStringLiteral("%1: an entry without a valid id, name or https source (%2)").arg(indexUrl, e.id);
             continue;
         }
+        // Its signing keys: ed25519 only. A list that can't be read leaves the entry out (it must
+        // not quietly become an unsigned plugin).
+        static const QRegularExpression key(
+            QStringLiteral("^(ssh-ed25519|sk-ssh-ed25519@openssh\\.com) [A-Za-z0-9+/]+={0,3}( [^\\n\\r]{0,100})?$"));
+        bool keysOk = p.value("signers").isUndefined() || p.value("signers").isArray();
+        for (const QJsonValue &k : p.value("signers").toArray()) {
+            const QString t = k.toString().trimmed();
+            if (!key.match(t).hasMatch() || t.size() > 600)
+                keysOk = false;
+            else
+                e.signers << t;
+        }
+        if (!keysOk) {
+            *problems << QStringLiteral("%1: %2 is left out (a signing key isn't an ed25519 SSH key)").arg(indexUrl, e.id);
+            continue;
+        }
         for (const QJsonValue &vv : p.value("versions").toArray()) {
             const QJsonObject x = vv.toObject();
             Version ver{x.value("version").toString(), x.value("api").toString(), x.value("app").toString(),
                         x.value("url").toString(), x.value("sha256").toString().toLower(),
                         x.value("size").toVariant().toLongLong()};
+            ver.signature = x.value("signature").toString().left(4000);
+            ver.signers = e.signers;
+            ver.withdrawn = x.value("withdrawn").toString().trimmed().left(300);
+            if (x.contains("withdrawn") && ver.withdrawn.isEmpty())
+                ver.withdrawn = QStringLiteral("withdrawn by the index");
+            ver.security = !ver.withdrawn.isEmpty() && x.value("security").toBool();
             if (!semver.match(ver.version).hasMatch() || !sha.match(ver.sha256).hasMatch() || !allowedUrl(ver.url) ||
                 ver.size < 0 || ver.size > plugins::MAX_PLUGIN_BYTES) {
                 *problems << QStringLiteral("%1: %2 %3 is left out (its version, address, SHA-256 or size isn't right)")
@@ -142,7 +167,7 @@ bool dueForCheck() {
     if (!checksUpdates())
         return false;
     const QDateTime last = QDateTime::fromString(plugins::readRecord().value("checked_at").toString(), Qt::ISODate);
-    return !last.isValid() || last.secsTo(QDateTime::currentDateTimeUtc()) > 24 * 3600;
+    return !last.isValid() || last.secsTo(QDateTime::currentDateTimeUtc()) >= 6 * 3600;   // (fixes reach you sooner)
 }
 
 bool markChecked(const QJsonObject &found, QString *error) {
@@ -250,23 +275,29 @@ void fetch(const QStringList &urls, std::function<void(const QList<Entry> &, con
 }
 
 void download(const Version &v, std::function<void(qint64, qint64)> progress,
-              std::function<void(const QString &, const QString &)> done) {
+              std::function<void(const QString &, const QString &, const QString &)> done) {
     QDir().mkpath(plugins::stagingDir());
     const QString path = plugins::stagingDir() + QStringLiteral("/download-") +
                          QUuid::createUuid().toString(QUuid::WithoutBraces) +
                          (v.url.endsWith(QLatin1String(".zip")) ? QStringLiteral(".zip")
                           : v.url.endsWith(QLatin1String(".tar.xz")) ? QStringLiteral(".tar.xz")
                                                                        : QStringLiteral(".tar.gz"));
-    const auto check = [path, v](QString *why) {
+    auto signer = std::make_shared<QString>();
+    const auto check = [path, v, signer](QString *why) {
         if (plugins::sha256Of(path) != v.sha256) {
             *why = QStringLiteral("the download's SHA-256 isn't the one the index lists: it was not installed");
+            QFile::remove(path);
+            return false;
+        }
+        if (const QString bad = checkSignature(path, v, signer.get()); !bad.isEmpty()) {
+            *why = bad + QStringLiteral(": it was not installed");
             QFile::remove(path);
             return false;
         }
         return true;
     };
     if (!allowedUrl(v.url)) {
-        done({}, QStringLiteral("not an address a plugin can be downloaded from: %1").arg(v.url));
+        done({}, QStringLiteral("not an address a plugin can be downloaded from: %1").arg(v.url), {});
         return;
     }
     const QUrl u(v.url);
@@ -276,12 +307,14 @@ void download(const Version &v, std::function<void(qint64, qint64)> progress,
             why = QStringLiteral("can't read %1").arg(u.toLocalFile());
         else if (check(&why))
             why.clear();
-        QTimer::singleShot(0, qApp, [done, path, why] { done(why.isEmpty() ? path : QString(), why); });
+        QTimer::singleShot(0, qApp, [done, path, why, signer] {
+            done(why.isEmpty() ? path : QString(), why, why.isEmpty() ? *signer : QString());
+        });
         return;
     }
     auto file = std::make_shared<QFile>(path);
     if (!file->open(QIODevice::WriteOnly)) {
-        done({}, QStringLiteral("can't write the download: %1").arg(file->errorString()));
+        done({}, QStringLiteral("can't write the download: %1").arg(file->errorString()), {});
         return;
     }
     QNetworkReply *reply = net().get(request(u));
@@ -294,7 +327,7 @@ void download(const Version &v, std::function<void(qint64, qint64)> progress,
         if (progress)
             progress(got, total);
     });
-    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, file, path, done, check] {
+    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, file, path, done, check, signer] {
         reply->deleteLater();
         file->write(reply->readAll());
         file->close();
@@ -306,15 +339,128 @@ void download(const Version &v, std::function<void(qint64, qint64)> progress,
             why = status >= 400 ? QStringLiteral("HTTP %1").arg(status) : reply->errorString();
         if (!why.isEmpty()) {
             QFile::remove(path);
-            done({}, QStringLiteral("the download failed: %1").arg(why));
+            done({}, QStringLiteral("the download failed: %1").arg(why), {});
             return;
         }
         if (!check(&why)) {
-            done({}, why);
+            done({}, why, {});
             return;
         }
-        done(path, {});
+        done(path, {}, *signer);
     });
+}
+
+// ---- signatures ------------------------------------------------------------------------------
+
+QString sshKeygen() {
+    const QString found = QStandardPaths::findExecutable(QStringLiteral("ssh-keygen"),
+                                                         {QStringLiteral("/usr/bin"), QStringLiteral("/bin")});
+    return found.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("ssh-keygen")) : found;
+}
+
+QString checkSignature(const QString &file, const Version &v, QString *signer) {
+    signer->clear();
+    if (v.signers.isEmpty())
+        return {};                                 // an unsigned plugin: its SHA-256 is all there is
+    if (v.signature.trimmed().isEmpty())
+        return QStringLiteral("its plugin is signed, but the index has no signature for this version");
+    const QString tool = sshKeygen();
+    if (tool.isEmpty())
+        return QStringLiteral("its signature can't be checked: this Mac has no ssh-keygen");
+    QTemporaryDir dir;
+    if (!dir.isValid())
+        return QStringLiteral("its signature can't be checked (no temporary folder)");
+    QFile allowed(dir.filePath(QStringLiteral("allowed_signers")));
+    QFile sig(dir.filePath(QStringLiteral("download.sig")));
+    if (!allowed.open(QIODevice::WriteOnly) || !sig.open(QIODevice::WriteOnly))
+        return QStringLiteral("its signature can't be checked (can't write a temporary file)");
+    for (const QString &k : v.signers)
+        allowed.write(QStringLiteral("author %1\n").arg(k).toUtf8());
+    allowed.close();
+    sig.write(v.signature.toUtf8());
+    if (!v.signature.endsWith('\n'))
+        sig.write("\n");
+    sig.close();
+    QProcess p;
+    p.setStandardInputFile(file);
+    p.start(tool, {QStringLiteral("-Y"), QStringLiteral("verify"), QStringLiteral("-f"), allowed.fileName(),
+                   QStringLiteral("-I"), QStringLiteral("author"), QStringLiteral("-n"), QStringLiteral("qwo-plugin"),
+                   QStringLiteral("-s"), sig.fileName()});
+    if (!p.waitForFinished(15000)) {
+        p.kill();
+        p.waitForFinished(2000);
+        return QStringLiteral("its signature couldn't be checked (ssh-keygen didn't answer)");
+    }
+    const QString said = QString::fromUtf8(p.readAllStandardOutput() + p.readAllStandardError());
+    static const QRegularExpression good(QStringLiteral("^Good \"qwo-plugin\" signature for author with \\S+ key (SHA256:\\S+)"),
+                                         QRegularExpression::MultilineOption);
+    const QRegularExpressionMatch m = good.match(said);
+    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0 || !m.hasMatch())
+        return QStringLiteral("its signature isn't good: it wasn't signed by the keys the index lists for it");
+    *signer = m.captured(1);
+    return {};
+}
+
+QString signerOf(const QString &id) {
+    return plugins::readRecord().value("plugins").toObject().value(id).toObject().value("signer").toString();
+}
+
+bool rememberSigner(const QString &id, const QString &fingerprint, QString *error) {
+    QJsonObject r = plugins::readRecord();
+    QJsonObject list = r.value("plugins").toObject();
+    QJsonObject mine = list.value(id).toObject();
+    if (fingerprint.isEmpty())
+        mine.remove("signer");
+    else
+        mine["signer"] = fingerprint;
+    list[id] = mine;
+    r["plugins"] = list;
+    return plugins::writeRecord(r, error);
+}
+
+QString signerRefusal(const QString &id, const QString &newSigner) {
+    const QString had = signerOf(id);
+    if (had.isEmpty() || had == newSigner)
+        return {};
+    if (newSigner.isEmpty())
+        return QStringLiteral("this version isn't signed, but the one you have was signed with the key %1: it "
+                              "was not installed").arg(had);
+    return QStringLiteral("this version is signed with another key (%1) than the one you have (%2): it was not "
+                          "installed. If its author really changed keys, remove the plugin and install it again")
+        .arg(newSigner, had);
+}
+
+// ---- withdrawn versions ----------------------------------------------------------------------
+
+QList<Withdrawn> withdrawn(const QList<Entry> &entries) {
+    QList<Withdrawn> out;
+    const QJsonObject record = plugins::readRecord();
+    const QJsonObject said = record.value("withdrawn_said").toObject();
+    const QJsonObject mine = record.value("plugins").toObject();
+    for (const plugins::Plugin &p : plugins::all()) {
+        if (p.origin != QLatin1String("installed") || said.contains(p.m.id + '@' + p.m.version))
+            continue;
+        const QString from = mine.value(p.m.id).toObject().value("index").toString();
+        for (const Entry &e : entries) {
+            if (e.id != p.m.id || (!from.isEmpty() && e.index != from))
+                continue;
+            for (const Version &v : e.versions)
+                if (v.version == p.m.version && !v.withdrawn.isEmpty()) {
+                    out.append({p, e, v});
+                    break;
+                }
+            break;
+        }
+    }
+    return out;
+}
+
+bool markSaid(const QString &id, const QString &version, QString *error) {
+    QJsonObject r = plugins::readRecord();
+    QJsonObject said = r.value("withdrawn_said").toObject();
+    said[id + '@' + version] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    r["withdrawn_said"] = said;
+    return plugins::writeRecord(r, error);
 }
 
 } // namespace pluginindex

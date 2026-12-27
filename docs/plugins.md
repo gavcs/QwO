@@ -335,9 +335,16 @@ write outside the workspace, limits ignored), and one that fails isn't offered.
   its repository) and any others you add. Each version it lists names its
   archive and that archive's SHA-256; the app downloads it, refuses it if its
   SHA-256 isn't the index's, and shows its install page, saying which index it
-  came from. Once a day (if you leave that on, and have plugins installed from
-  an archive) the app checks the indexes for newer versions and says so;
-  nothing is installed by itself;
+  came from. A plugin whose entry lists signing keys (`signers`, its author's
+  SSH keys) installs only with a good signature of that download, checked with
+  the system's `ssh-keygen`; the install page says whose key, or "⚠ Not
+  signed". The key is remembered: an update signed by another key, or not
+  signed, isn't installed. Every 6 hours (at launch and while the app stays
+  open; if you leave that on, and have plugins installed from an archive) the
+  app checks the indexes for newer versions and says so; nothing is installed
+  by itself. A version the index withdrew is never offered; if it's the one you
+  have, you're told once, and when it was withdrawn for its security the plugin
+  is turned off first (**Turn it back on** is there);
 - a release archive (`.zip`, `.tar.gz`, `.tar.xz`) you downloaded: the app
   shows its SHA-256 and installs it only if you say yes;
 - a folder on this Mac, for development: it stays where it is, isn't pinned,

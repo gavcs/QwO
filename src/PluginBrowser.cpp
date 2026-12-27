@@ -196,12 +196,16 @@ void PluginBrowser::install(const pluginindex::Entry &e) {
                 self->m_state->setText(QStringLiteral("Downloading %1: %2 KB%3").arg(e.name).arg(got / 1024)
                                            .arg(total > 0 ? QStringLiteral(" of %1 KB").arg(total / 1024) : QString()));
         },
-        [self, e, v](const QString &file, const QString &error) {
+        [self, e, v](const QString &file, const QString &error, const QString &signer) {
             if (!self)
                 return;
             self->m_busy = false;
-            if (!error.isEmpty()) {
-                self->m_state->setText(QStringLiteral("%1: %2").arg(e.name, error));
+            // An update must be signed with the key the plugin was installed with.
+            const QString refused = file.isEmpty() ? QString() : pluginindex::signerRefusal(e.id, signer);
+            if (!refused.isEmpty())
+                QFile::remove(file);
+            if (!error.isEmpty() || !refused.isEmpty()) {
+                self->m_state->setText(QStringLiteral("%1: %2").arg(e.name, error.isEmpty() ? refused : error));
                 self->showDetails();
                 return;
             }
@@ -210,12 +214,16 @@ void PluginBrowser::install(const pluginindex::Entry &e) {
             // It must be what the index says it is.
             if (c.error.isEmpty() && (c.m.id != e.id || c.m.version != v.version))
                 c.error = QStringLiteral("the archive is %1 %2, but the index lists %3 %4").arg(c.m.id, c.m.version, e.id, v.version);
-            const QString note = QStringLiteral("From the index %1, which lists this version with this SHA-256%2.")
-                                     .arg(e.index, e.reviewed.isEmpty() ? QString()
-                                                                        : QStringLiteral(" (reviewed %1)").arg(e.reviewed));
+            const QString note =
+                QStringLiteral("From the index %1, which lists this version with this SHA-256%2. %3")
+                    .arg(e.index,
+                         e.reviewed.isEmpty() ? QString() : QStringLiteral(" (reviewed %1)").arg(e.reviewed),
+                         signer.isEmpty() ? QStringLiteral("⚠ Not signed: only its SHA-256 is checked.")
+                                          : QStringLiteral("Signed by its author's key %1, checked.").arg(signer));
             if (self->m_panel->offer(c, note)) {
                 QString why;
                 pluginindex::rememberIndex(e.id, e.index, &why);
+                pluginindex::rememberSigner(e.id, signer, &why);
                 self->m_state->setText(QStringLiteral("Installed %1 %2. Turn it on in Settings → Plugins.").arg(e.name, v.version));
             } else {
                 self->m_state->setText(c.error.isEmpty() ? QStringLiteral("Not installed.")

@@ -129,6 +129,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         PluginHost::instance().sync();
         m_chat->refreshPlugins();
         checkPluginUpdates();
+        // ...and again while QwO stays open: the index is asked at most every 6 hours, so a fixed
+        // or withdrawn plugin reaches you within that, not on the next launch.
+        auto *pluginTimer = new QTimer(this);
+        pluginTimer->setInterval(30 * 60 * 1000);
+        connect(pluginTimer, &QTimer::timeout, this, &MainWindow::checkPluginUpdates);
+        pluginTimer->start();
         // A newer QwO: asked for once a day, unless turned off (Settings → Programs and folders).
         if (qEnvironmentVariableIsEmpty("AI_CONSOLE_NO_UPDATE_CHECK") && settings::current().checkUpdates &&
             appupdate::dueForCheck())
@@ -476,7 +482,49 @@ void MainWindow::checkPluginUpdates() {
         if (self && !said.isEmpty())
             self->statusBar()->showMessage(QStringLiteral("Newer plugin versions: %1 (Settings → Plugins → Browse "
                                                           "plugins…)").arg(said.join(", ")), 20000);
+        if (self)
+            self->sayWithdrawn(pluginindex::withdrawn(entries), found);
     });
+}
+
+// An installed version its index withdrew: for its security, turned off at once (you can turn it
+// back on); otherwise only said. Each once.
+void MainWindow::sayWithdrawn(const QList<pluginindex::Withdrawn> &list, const QJsonObject &updates) {
+    for (const pluginindex::Withdrawn &w : list) {
+        QString why;
+        pluginindex::markSaid(w.plugin.m.id, w.plugin.m.version, &why);
+        const bool wasOn = w.plugin.on;
+        const bool turnOff = w.version.security && wasOn;
+        if (turnOff) {
+            plugins::setOn(w.plugin.m.id, false, &why);
+            PluginHost::instance().sync();
+            m_chat->refreshPlugins();
+            m_launch->pluginsChanged();
+        }
+        const QString newer = updates.value(w.plugin.m.id).toObject().value("version").toString();
+        const QString update = newer.isEmpty()
+                                   ? QStringLiteral("There is no newer version yet.")
+                                   : QStringLiteral("Version %1 is out: Settings → Plugins → Browse plugins… updates it.")
+                                         .arg(newer);
+        QString text = QStringLiteral("The plugin index %1 withdrew %2 %3, the version you have: “%4”.\n\n")
+                           .arg(w.entry.index, w.plugin.m.name, w.plugin.m.version, w.version.withdrawn);
+        if (turnOff)
+            text += QStringLiteral("It was withdrawn for its security, so QwO turned it off. ");
+        text += update;
+        popup::Choice how;
+        how.format = Qt::PlainText;           // the index's words, as they are
+        how.def = 0;
+        how.escape = 0;
+        const QStringList buttons = turnOff ? QStringList{QStringLiteral("OK"), QStringLiteral("Turn it back on")}
+                                            : QStringList{QStringLiteral("OK")};
+        const int answer = popup::choose(this, QStringLiteral("%1 was withdrawn").arg(w.plugin.m.name), text, buttons, how);
+        if (turnOff && answer == 1) {
+            plugins::setOn(w.plugin.m.id, true, &why);
+            PluginHost::instance().sync();
+            m_chat->refreshPlugins();
+            m_launch->pluginsChanged();
+        }
+    }
 }
 
 void MainWindow::openSettings() {

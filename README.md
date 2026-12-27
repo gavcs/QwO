@@ -1233,7 +1233,7 @@ probes.
 | `presets/*.json` | Ready-made server entries offered in the Add dialog. |
 | `include/Settings.h` | The settings and the provider presets. |
 | `include/Plugins.h`, `src/PluginsPanel.cpp` | Plugins: reading manifests, installing, pinning, updating and removing them, and Settings → Plugins. |
-| `include/PluginIndex.h`, `src/PluginIndex.cpp`, `src/PluginBrowser.cpp`, `index/plugins.json` | Plugin indexes: reading them, downloading with the SHA-256 checked, Browse plugins…, the daily check for updates; QwO's own index. |
+| `include/PluginIndex.h`, `src/PluginIndex.cpp`, `src/PluginBrowser.cpp`, `index/plugins.json` | Plugin indexes: reading them, downloading with the SHA-256 and signature checked (`index/sign.sh` signs a release), withdrawn versions, Browse plugins…, the daily check for updates; QwO's own index. |
 | `include/PluginHost.h`, `src/PluginHost.cpp` | Plugins' programs: starting and stopping them, the protocol (docs/plugin-protocol.md), and checking every request against what the plugin was allowed. |
 | `src/ChatPagePlugins.cpp`, `src/PanelView.cpp` | What plugins add to a chat: the Plugins tab and its panels, commands, file actions, cards, events. |
 | `sdk/python/` | `aiconsole_plugin`, the library plugins' Python programs import, with a harness and `python3 -m aiconsole_plugin check`; `sdk/examples/` has a small plugin and a reference sandbox. |
