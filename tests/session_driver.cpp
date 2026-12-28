@@ -2159,6 +2159,57 @@ static void checkCodeRunner() {
           "the Chat tab's danger mode :P turns it on (after one question), and the same button turns it off");
     QFile::remove(p.approvals + "/r1c.json");
     QFile::remove(p.approvals + "/r1c.answer.json");
+    // Machines: an action on one has a card of its own: ⚠ On <machine>, Always only for it, never
+    // Allow all or danger mode; danger mode doesn't answer it; Always isn't the sandbox's.
+    {
+        const commands::MachinesPaths mp = commands::machinesPaths(messages);
+        check(!servers.contains(QJsonValue()) &&
+                  std::none_of(servers.begin(), servers.end(), [](const QJsonValue &v) { return v["name"] == "machines"; }),
+              "machines: a chat without machines has no machines server");
+        QFile mf(mp.machines);
+        mf.open(QIODevice::WriteOnly);
+        mf.write(R"([{"name": "build-box", "transport": "ssh", "host": "build-box"}])");
+        mf.close();
+        const QJsonArray withMachines = readJson(commands::writeSessionConfig(c, messages))["mcp_servers"].toArray();
+        QJsonObject ms;
+        for (const QJsonValue &v : withMachines)
+            if (v["name"] == "machines")
+                ms = v.toObject();
+        const QStringList margs = QVariant(ms["args"].toArray().toVariantList()).toStringList();
+        check(margs.value(0).endsWith("/mcp_machines.py") && margs.contains(mp.machines) && margs.contains(p.approvals) &&
+                  margs.contains(mp.allowFile) && margs.contains(mp.log) && ms["tool_timeout"].toInt() >= 900,
+              "...a chat with one gets the machines server, asking through the chat's approvals");
+        writeRequest(p.approvals, "m1", {{"kind", "machine"}, {"machine", "build-box"}, {"language", "machine"},
+                                         {"code", "rm -rf build"}, {"purpose", "clean the build"},
+                                         {"permissions", QJsonArray{QJsonObject{{"label", "Machine"},
+                                                                                {"value", "build-box: build-box over SSH"},
+                                                                                {"warn", true}}}}});
+        waitFor([&] { return card(&chat, "m1") != nullptr; }, 5000);
+        QFrame *mc = card(&chat, "m1");
+        QPushButton *always = mc ? mc->findChild<QPushButton *>("approveAlways") : nullptr;
+        QFrame *inChat = nullptr;
+        for (QFrame *box : chat.findChildren<QFrame *>("approvalInChat"))
+            if (!box->isHidden())
+                inChat = box;
+        check(mc && mc->findChild<QLabel *>("runTitle")->text().contains("⚠ On build-box") && always &&
+                  always->text() == "Always on this machine" && !mc->findChild<QPushButton *>("approveAll") &&
+                  !mc->findChild<QPushButton *>("approveDanger") && inChat &&
+                  !inChat->findChild<QPushButton *>("approveDangerInChat") &&
+                  inChat->findChild<QPushButton *>("approveAlwaysInChat")->text() == "Always on this machine",
+              "...an action on it: ⚠ On build-box, Always only for that machine, never Allow all or danger mode");
+        QTimer::singleShot(200, [] { clickButton(dialogNow(), "Turn it on"); });
+        dangerButton->click();
+        waitFor([] { return false; }, 400);
+        const bool untouched = !QFile::exists(p.approvals + "/m1.answer.json");
+        dangerButton->click();                    // (off again)
+        always->click();
+        const QJsonObject ma = readJson(p.approvals + "/m1.answer.json");
+        check(untouched && ma["decision"] == "allow" && ma["always"].toBool() && !QFile::exists(p.allowFile),
+              "...danger mode doesn't answer it; Always on this machine answers it, leaving the sandbox's mode alone");
+        QFile::remove(p.approvals + "/m1.json");
+        QFile::remove(p.approvals + "/m1.answer.json");
+        QFile::remove(mp.machines);
+    }
     // A screenshot the model took of a GUI program's screen shows in the chat.
     {
         QDir().mkpath(p.jobs + "/shots");

@@ -127,6 +127,7 @@ signals:
     void turnFinished();                         // the reply to it is complete
     void workViewChanged(bool inlineWork);       // the user chose where this conversation's work is shown
     void panelVisibilityChanged(bool visible);
+    void machinesChanged();                      // the chat got its first machine, or lost its last (restart its agent)
 
 private:
     void submit();
@@ -203,6 +204,13 @@ private:
     void markApprovalGone(const QString &id, const QString &why);
     void updateApprovalChip();                // the transcript's "waiting for you" line
     void drawRunCode();                       // the Chat tab's "Run code" note, the Runs tab's empty line
+    // Machines (python/mcp_machines.py): this Mac and others over SSH, which the chat's model may
+    // work on, each action asked. You add them here (machines.json in the chat's folder).
+    QJsonArray machines() const;
+    void setMachines(const QJsonArray &list);
+    void drawMachines();
+    void addMachineMenu();
+    bool usesApprovals() const { return m_config.runCode || !machines().isEmpty(); }
     void probeDocker(bool now = false);       // is Docker running? (at most every 15 s unless `now`)
     void setUpVm(bool fromKata);              // fetch Apple containers' kernel (vm_kernel.json)
     void addToolCall(const QString &name, const QJsonValue &arguments, const QString &id = QString());   // "⚙ Bash  make test"
@@ -295,6 +303,9 @@ private:
     QPushButton    *m_askAgain     = nullptr; // forget "Always for this chat" / Allow all
     QPushButton    *m_allowAll     = nullptr; // Allow all runs of this chat
     QPushButton    *m_danger       = nullptr; // danger mode :P (Chat tab)
+    QWidget        *m_machinesBox  = nullptr; // the Chat tab's machines, one row each
+    QPushButton    *m_addMachine   = nullptr;
+    bool            m_machinesRestart = false;   // its agent restarts once the reply is done
     QPushButton    *m_dangerBadge  = nullptr; // the header, while it is on: click to ask again
     QPushButton    *m_openWorkspace = nullptr;
     QLabel         *m_boxLine      = nullptr; // what the chat's box has, and its size

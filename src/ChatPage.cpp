@@ -14,6 +14,7 @@
 #include <QFileDialog>
 #include <QFileSystemWatcher>
 #include <QSaveFile>
+#include <QInputDialog>
 #include <QGridLayout>
 #include <QMessageBox>
 #include <QUrl>
@@ -694,6 +695,27 @@ ChatPage::ChatPage(QWidget *parent) : QWidget(parent) {
     boxRow->addWidget(m_boxLine, 1);
     boxRow->addWidget(m_resetBox, 0, Qt::AlignTop);
     chatCol->addLayout(boxRow);
+    {
+        auto *title = new QLabel("Machines");
+        title->setObjectName("sectionTitle");
+        chatCol->addWidget(title);
+        m_machinesBox = new QWidget;
+        m_machinesBox->setObjectName("machines");
+        auto *mv = new QVBoxLayout(m_machinesBox);
+        mv->setContentsMargins(0, 0, 0, 0);
+        mv->setSpacing(4);
+        chatCol->addWidget(m_machinesBox);
+        m_addMachine = new QPushButton("Add a machine…");
+        m_addMachine->setObjectName("addMachine");
+        m_addMachine->setToolTip("Let the model work on this Mac, or on another machine over SSH (a Windows one too, "
+                                 "over its OpenSSH server). Not sandboxed: each action asks you first.");
+        connect(m_addMachine, &QPushButton::clicked, this, &ChatPage::addMachineMenu);
+        auto *row = new QHBoxLayout;
+        row->setContentsMargins(0, 0, 0, 0);
+        row->addWidget(m_addMachine);
+        row->addStretch(1);
+        chatCol->addLayout(row);
+    }
     m_resourcesNote = new QLabel;
     m_resourcesNote->setObjectName("subtle");
     m_resourcesNote->setWordWrap(true);
@@ -887,7 +909,7 @@ void ChatPage::begin(const LaunchConfig &config, const Command &agentCommand, co
     m_messagesPath = messagesPath;
     if (!m_approvalWatch->directories().isEmpty())
         m_approvalWatch->removePaths(m_approvalWatch->directories());
-    if (config.runCode && !messagesPath.isEmpty()) {
+    if ((config.runCode || !commands::chatMachines(messagesPath).isEmpty()) && !messagesPath.isEmpty()) {
         const QString dir = commands::codeRunnerPaths(messagesPath).approvals;
         QDir().mkpath(dir);
         for (const QString &old : QDir(dir).entryList({"*.json"}, QDir::Files))
@@ -895,6 +917,7 @@ void ChatPage::begin(const LaunchConfig &config, const Command &agentCommand, co
         m_approvalWatch->addPath(dir);
     }
     drawRunCode();
+    drawMachines();
     replay(messagesPath);
     refreshPlugins();
     m_log->clear();
@@ -1794,6 +1817,10 @@ void ChatPage::updateChip(int turn) {
 
 void ChatPage::finishTurn() {
     m_turnTexts.clear();
+    if (m_machinesRestart) {
+        m_machinesRestart = false;
+        QTimer::singleShot(0, this, [this] { emit machinesChanged(); });
+    }
     if (m_turns.isEmpty() || !m_turns.last().live)
         return;
     WorkTurn &t = m_turns.last();
@@ -2974,8 +3001,10 @@ ChatPage::Run &ChatPage::newRun(const QJsonObject &args, const QString &who) {
     });
     top->addWidget(run.toggle, 0, Qt::AlignTop);
     const char *named = languageName(lang);
+    const bool onMachine = args.value("kind").toString() == QLatin1String("machine");
     auto *title = new QLabel(QStringLiteral("<b>%1</b>%2")
-                                 .arg(named ? QString::fromLatin1(named) : lang.toHtmlEscaped(),
+                                 .arg(onMachine ? QStringLiteral("⚠ On %1").arg(args.value("machine").toString().toHtmlEscaped())
+                                      : named   ? QString::fromLatin1(named) : lang.toHtmlEscaped(),
                                       who.isEmpty() ? QString()
                                                     : QStringLiteral(" <span style='color:%1'>· %2</span>")
                                                           .arg(style::subtleColor(), who.toHtmlEscaped())));
@@ -3123,7 +3152,16 @@ void ChatPage::addRunApproval(Run &run, const QJsonObject &req) {
     once->setDefault(true);
     connect(once, &QPushButton::clicked, this, [this, id] { answerApproval(id, true, Grant::Once); });
     h->addWidget(once);
-    if (req.value("can_always").toBool()) {
+    const bool onMachine = req.value("kind").toString() == QLatin1String("machine");
+    if (onMachine) {
+        // Not sandboxed: Always is for that one machine, and nothing else here covers it.
+        auto *always = new QPushButton("Always on this machine");
+        always->setObjectName("approveAlways");
+        always->setToolTip(QStringLiteral("Let every action of this chat on %1 go ahead without asking. "
+                                          "Other machines still ask.").arg(req.value("machine").toString()));
+        connect(always, &QPushButton::clicked, this, [this, id] { answerApproval(id, true, Grant::LikeThis); });
+        later->addWidget(always);
+    } else if (req.value("can_always").toBool()) {
         auto *always = new QPushButton("Always for this chat");
         always->setObjectName("approveAlways");
         QStringList asked;
@@ -3150,7 +3188,7 @@ void ChatPage::addRunApproval(Run &run, const QJsonObject &req) {
         later->addWidget(all);
         later->addStretch(1);
     }
-    {
+    if (!onMachine) {
         auto *danger = new QPushButton("danger mode :P");
         danger->setObjectName("approveDanger");
         danger->setFlat(true);
@@ -3280,7 +3318,7 @@ void ChatPage::addRunResult(Run &run, const QString &result) {
 }
 
 void ChatPage::checkApprovals() {
-    if (!m_config.runCode || m_messagesPath.isEmpty())
+    if (m_messagesPath.isEmpty() || !usesApprovals())
         return;
     const QString dir = commands::codeRunnerPaths(m_messagesPath).approvals;
     QStringList waiting;
@@ -3394,6 +3432,7 @@ void ChatPage::updateApprovalChip() {
     const QString what = kind == QLatin1String("install") ? QStringLiteral("install tools")
                          : kind == QLatin1String("app")   ? QStringLiteral("start a GUI program")
                          : kind == QLatin1String("job")   ? QStringLiteral("start a background job")
+                         : kind == QLatin1String("machine") ? QStringLiteral("work on %1 (not sandboxed)").arg(req.value("machine").toString())
                          : kind == QLatin1String("shell") ? QStringLiteral("run a shell command")
                                                           : QStringLiteral("run code");
     auto *box = new QFrame;
@@ -3445,8 +3484,9 @@ void ChatPage::updateApprovalChip() {
     once->setObjectName("approveOnceInChat");
     connect(once, &QPushButton::clicked, this, [this, id] { answerApproval(id, true, Grant::Once); });
     row->addWidget(once);
+    const bool onMachine = req.value("kind").toString() == QLatin1String("machine");
     if (req.value("can_always").toBool()) {
-        auto *always = new QPushButton("Always for this chat");
+        auto *always = new QPushButton(onMachine ? "Always on this machine" : "Always for this chat");
         always->setObjectName("approveAlwaysInChat");
         always->setToolTip("Let this chat's runs that ask for no more than this one go ahead without asking. Ask "
                            "again, on the Chat tab, undoes it.");
@@ -3457,13 +3497,15 @@ void ChatPage::updateApprovalChip() {
     deny->setObjectName("approveDenyInChat");
     connect(deny, &QPushButton::clicked, this, [this, id] { answerApproval(id, false, Grant::Once); });
     row->addWidget(deny);
-    auto *danger = new QPushButton("danger mode :P");
-    danger->setObjectName("approveDangerInChat");
-    danger->setFlat(true);
-    danger->setToolTip("Allow this run, and let every run of this chat go ahead without asking, even one that "
-                       "wants one of your folders or root in Docker");
-    connect(danger, &QPushButton::clicked, this, [this, id] { answerApproval(id, true, Grant::Danger); });
-    row->addWidget(danger);
+    if (!onMachine) {
+        auto *danger = new QPushButton("danger mode :P");
+        danger->setObjectName("approveDangerInChat");
+        danger->setFlat(true);
+        danger->setToolTip("Allow this run, and let every run of this chat go ahead without asking, even one that "
+                           "wants one of your folders or root in Docker");
+        connect(danger, &QPushButton::clicked, this, [this, id] { answerApproval(id, true, Grant::Danger); });
+        row->addWidget(danger);
+    }
     row->addStretch(1);
     m_approvalCount = new QLabel(more);
     m_approvalCount->setObjectName("subtle");
@@ -3530,10 +3572,10 @@ bool ChatPage::turnOnDanger() {
             return false;
         setAllowMode(QJsonObject{{"mode", "danger"}});
     }
-    // The runs already waiting go ahead too.
+    // The runs already waiting go ahead too (not an action on a machine: danger mode is the sandbox's).
     QStringList waiting;
     for (const Run &r : std::as_const(m_runs))
-        if (r.waiting)
+        if (r.waiting && r.request.value("kind").toString() != QLatin1String("machine"))
             waiting << r.approvalId;
     for (const QString &id : waiting)
         answerApproval(id, true, Grant::Once);
@@ -3550,12 +3592,17 @@ void ChatPage::answerApproval(const QString &id, bool allow, Grant grant) {
         updateApprovalChip();
         return;
     }
+    const bool onMachine = run->request.value("kind").toString() == QLatin1String("machine");
+    if (onMachine && (grant == Grant::Danger || grant == Grant::All))
+        grant = Grant::Once;                  // (never offered for a machine: not sandboxed)
     if (allow && grant == Grant::Danger) {
         turnOnDanger();                       // (once on, it answers the runs waiting, this one included)
         return;
     }
     // The mode first, so that the runs after this one find it.
-    if (allow && grant == Grant::All) {
+    if (onMachine) {
+        // "Always on this machine": the machines server keeps it (machines_allow.json).
+    } else if (allow && grant == Grant::All) {
         setAllowMode(QJsonObject{{"mode", "all"}});
     } else if (allow && grant == Grant::LikeThis) {
         // What was granted before, and what this run asks for: runs asking for no more go ahead.
@@ -3976,4 +4023,149 @@ void ChatPage::setUpVm(bool fromKata) {
     m_vmFromKata->hide();
     m_setUpVm->hide();
     m_vmSetup->start(helper, args);
+}
+
+// ---- machines -------------------------------------------------------------------------------
+
+QJsonArray ChatPage::machines() const {
+    return m_messagesPath.isEmpty() ? QJsonArray() : commands::chatMachines(m_messagesPath);
+}
+
+void ChatPage::setMachines(const QJsonArray &list) {
+    if (m_messagesPath.isEmpty())
+        return;
+    const bool had = !machines().isEmpty();
+    QSaveFile f(commands::machinesPaths(m_messagesPath).machines);
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(list).toJson(QJsonDocument::Indented));
+        f.commit();
+    }
+    if (!list.isEmpty()) {
+        const QString dir = commands::codeRunnerPaths(m_messagesPath).approvals;
+        QDir().mkpath(dir);
+        if (!m_approvalWatch->directories().contains(dir))
+            m_approvalWatch->addPath(dir);
+    }
+    drawMachines();
+    // The chat's agent gets the machines server (or loses it) by starting again; the list itself
+    // is read on every action.
+    if (had != !list.isEmpty()) {
+        if (isBusy())
+            m_machinesRestart = true;
+        else
+            emit machinesChanged();
+    }
+}
+
+void ChatPage::drawMachines() {
+    if (!m_machinesBox)
+        return;
+    auto *v = static_cast<QVBoxLayout *>(m_machinesBox->layout());
+    while (QLayoutItem *item = v->takeAt(0)) {
+        if (QWidget *w = item->widget())
+            w->deleteLater();
+        delete item;
+    }
+    const QJsonArray list = machines();
+    m_addMachine->setEnabled(!m_messagesPath.isEmpty());
+    if (list.isEmpty()) {
+        auto *none = new QLabel("None: the model works only in its sandbox.");
+        none->setObjectName("subtle");
+        none->setWordWrap(true);
+        v->addWidget(none);
+        return;
+    }
+    for (int i = 0; i < list.size(); ++i) {
+        const QJsonObject m = list.at(i).toObject();
+        const QString name = m.value("name").toString();
+        const QString how = m.value("transport").toString() == QLatin1String("local")
+                                ? QStringLiteral("this Mac, as you")
+                                : QStringLiteral("%1 over SSH%2").arg(m.value("host").toString(),
+                                                                       m.value("shell").toString() == QLatin1String("powershell")
+                                                                           ? QStringLiteral(" (Windows, PowerShell)") : QString());
+        auto *row = new QWidget;
+        row->setObjectName("machineRow");
+        auto *h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto *label = new QLabel(QStringLiteral("⚠ %1 — %2").arg(name, how));
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        label->setToolTip("Not sandboxed: the model's commands run there as your account, each one asked first");
+        h->addWidget(label, 1);
+        auto *remove = new QToolButton;
+        remove->setObjectName("removeMachine");
+        remove->setText(QStringLiteral("✕"));
+        remove->setAutoRaise(true);
+        remove->setToolTip(QStringLiteral("Take %1 out of this chat").arg(name));
+        connect(remove, &QToolButton::clicked, this, [this, name] {
+            QJsonArray kept;
+            for (const QJsonValue &x : machines())
+                if (x.toObject().value("name").toString() != name)
+                    kept.append(x);
+            setMachines(kept);
+        });
+        h->addWidget(remove, 0, Qt::AlignTop);
+        v->addWidget(row);
+    }
+    auto *note = new QLabel("Not sandboxed: each action asks you, and is logged in the chat's machines.jsonl.");
+    note->setObjectName("subtle");
+    note->setWordWrap(true);
+    v->addWidget(note);
+}
+
+void ChatPage::addMachineMenu() {
+    QMenu menu(this);
+    const QJsonArray have = machines();
+    QStringList names;
+    for (const QJsonValue &x : have)
+        names << x.toObject().value("name").toString();
+    const auto add = [this, have, names](QJsonObject m) {
+        // A name the model uses for it: from its host, unique in the chat.
+        QString base = m.value("name").toString().toLower();
+        base.replace(QRegularExpression(QStringLiteral("[^a-z0-9.-]+")), QStringLiteral("-"));
+        base = base.isEmpty() ? QStringLiteral("machine") : base.left(40);
+        QString name = base;
+        for (int n = 2; names.contains(name); ++n)
+            name = QStringLiteral("%1-%2").arg(base).arg(n);
+        m["name"] = name;
+        QJsonArray list = have;
+        list.append(m);
+        setMachines(list);
+    };
+    QAction *mac = menu.addAction("This Mac (as you)");
+    mac->setEnabled(std::none_of(have.begin(), have.end(), [](const QJsonValue &x) {
+        return x.toObject().value("transport").toString() == QLatin1String("local");
+    }));
+    connect(mac, &QAction::triggered, this, [add] { add({{"name", "this-mac"}, {"transport", "local"}}); });
+    const QStringList hosts = commands::sshConfigHosts();
+    if (!hosts.isEmpty()) {
+        QMenu *sub = menu.addMenu("From your SSH config");
+        for (const QString &host : hosts)
+            connect(sub->addAction(host), &QAction::triggered, this,
+                    [add, host] { add({{"name", host}, {"transport", "ssh"}, {"host", host}}); });
+    }
+    const auto ask = [this, add](bool win) {
+        bool ok = false;
+        const QString host = QInputDialog::getText(
+            this, win ? "A Windows machine over SSH" : "A machine over SSH",
+            win ? "Its SSH destination (user@host, or a name from your SSH config). Windows 10 and later have an "
+                  "OpenSSH server you can turn on; its commands run in PowerShell."
+                : "Its SSH destination (user@host, or a name from your SSH config). Your own ssh signs in: your "
+                  "keys and agent, and the host keys you already trust (connect once yourself to add one).",
+            QLineEdit::Normal, QString(), &ok).trimmed();
+        static const QRegularExpression dest(QStringLiteral("^[A-Za-z0-9._@\\[\\]:%-]+$"));
+        if (!ok || host.isEmpty())
+            return;
+        if (host.startsWith('-') || !dest.match(host).hasMatch()) {
+            popup::warning(this, "Machines", QStringLiteral("“%1” isn't an SSH destination.").arg(host));
+            return;
+        }
+        QJsonObject m{{"name", host.section('@', -1)}, {"transport", "ssh"}, {"host", host}};
+        if (win)
+            m["shell"] = "powershell";
+        add(m);
+    };
+    connect(menu.addAction("Another machine over SSH…"), &QAction::triggered, this, [ask] { ask(false); });
+    connect(menu.addAction("A Windows machine over SSH…"), &QAction::triggered, this, [ask] { ask(true); });
+    menu.exec(m_addMachine->mapToGlobal(QPoint(0, m_addMachine->height())));
 }

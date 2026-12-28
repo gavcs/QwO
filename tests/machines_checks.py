@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Checks on the machines server (python/mcp_machines.py): this Mac and SSH machines, every action asked.
+
+    python3 machines_checks.py <project root> <temp dir>
+
+Offline: SSH is tests/fake_ssh.py (it runs the remote command here, in a folder standing in for the
+remote home), and a thread stands in for the app, answering the approval requests. Prints one
+"ok"/"FAILED" line per check; exit code 1 if any failed.
+"""
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT, TMP = Path(sys.argv[1]), Path(sys.argv[2])
+TMP.mkdir(parents=True, exist_ok=True)
+os.environ["AI_CONSOLE_SSH"] = str(ROOT / "tests" / "fake_ssh.py")
+os.environ["FAKE_SSH_LOG"] = str(TMP / "ssh.jsonl")
+REMOTE = TMP / "remote-home"
+REMOTE.mkdir(exist_ok=True)
+os.environ["FAKE_SSH_HOME"] = str(REMOTE)
+sys.path.insert(0, str(ROOT / "python"))
+import mcp_machines as mm  # noqa: E402
+
+failures = 0
+
+
+def check(ok, what):
+    global failures
+    print(f"  {'ok' if ok else 'FAILED'}: {what}")
+    failures += 0 if ok else 1
+
+
+APPROVALS = TMP / "approvals"
+mm.MACHINES_FILE = TMP / "machines.json"
+mm.APPROVALS = APPROVALS
+mm.ALLOW_FILE = TMP / "machines_allow.json"
+mm.LOG_FILE = TMP / "machines.jsonl"
+mm.CONTROL_DIR = str(TMP / "ctl")
+mm.MACHINES_FILE.write_text(json.dumps([
+    {"name": "this-mac", "transport": "local"},
+    {"name": "build-box", "transport": "ssh", "host": "build-box"},
+    {"name": "gone", "transport": "ssh", "host": "down"},
+    {"name": "bad", "transport": "ssh", "host": "-oProxyCommand=touch /tmp/x"}]))
+
+# The app, standing in: answers each request as told, and keeps what it saw.
+answers = []        # what to answer next: "allow" | "always" | "deny"
+seen = []
+stop = threading.Event()
+
+
+def app():
+    while not stop.is_set():
+        for f in sorted(APPROVALS.glob("*.json")) if APPROVALS.exists() else []:
+            if f.name.endswith((".answer.json", ".result.json", ".tmp")):
+                continue
+            ans = f.with_name(f.stem + ".answer.json")
+            if ans.exists() or not answers:
+                continue
+            try:
+                req = json.loads(f.read_text())
+            except ValueError:
+                continue
+            seen.append(req)
+            how = answers.pop(0)
+            ans.write_text(json.dumps({"decision": "deny" if how == "deny" else "allow", "always": how == "always"}))
+        time.sleep(0.05)
+
+
+threading.Thread(target=app, daemon=True).start()
+
+answers.append("allow")
+out = mm.run_command("this-mac", "echo hello-$((40+2)); export QWO_X=1; cd /tmp", purpose="say hello")
+req = seen[-1]
+check("hello-42" in out and "exit code 0" in out and "allowed once" in out,
+      "this Mac: a command runs once allowed, and its output comes back")
+check(req["kind"] == "machine" and req["machine"] == "this-mac" and req["can_always"] and req["purpose"] == "say hello"
+      and req["permissions"][0]["warn"] and "this Mac" in req["permissions"][0]["value"]
+      and req["permissions"][1]["label"] == "Outside the sandbox",
+      "...after a request that names the machine and says it's outside the sandbox (⚠)")
+answers.append("allow")
+out = mm.run_command("this-mac", 'pwd; echo "x=$QWO_X"')
+check("/tmp" in out.replace("/private/tmp", "/tmp") and "x=1" in out,
+      "...the shell keeps its folder and exported variables from one command to the next")
+answers.append("deny")
+out = mm.run_command("this-mac", "touch should-not-exist")
+check(out.startswith("NOT RUN: the user said no") and not (Path.home() / "should-not-exist").exists(),
+      "denied: nothing runs")
+
+# SSH, through the stand-in: the connection's options, and your own ssh doing the signing in.
+answers.append("allow")
+out = mm.run_command("build-box", "echo remote; pwd", purpose="look around")
+call = [json.loads(x) for x in open(TMP / "ssh.jsonl")][-1]
+check("remote" in out and str(REMOTE.resolve()) in out.replace("/private/var", "/var") or str(REMOTE) in out,
+      "SSH: a command runs on the machine (your ssh, in your home there)")
+check("BatchMode=yes" in call and any(c.startswith("ControlPath=") for c in call) and "ControlMaster=auto" in call
+      and call[call.index("--") + 1] == "build-box" and call[-2:] == ["bash", "-s"],
+      "...with no password prompt (BatchMode), one connection kept (ControlMaster), the script on stdin")
+answers.append("always")
+mm.write_file("build-box", "notes.txt", "line one\nline two\n", purpose="write notes")
+check((REMOTE / "notes.txt").read_text() == "line one\nline two\n" and json.loads(mm.ALLOW_FILE.read_text()) == {"build-box": True},
+      "write_file writes it there; Always on this machine is remembered for that machine only")
+n = len(seen)
+out = mm.read_file("build-box", "notes.txt")
+check(len(seen) == n and "line two" in out and "Always on build-box" in out,
+      "...so later actions there go ahead without asking")
+answers.append("deny")
+out = mm.read_file("this-mac", "/etc/hosts")
+check(len(seen) == n + 1 and out.startswith("NOT READ"), "...but another machine still asks")
+answers.append("allow")
+(REMOTE / "big.bin").write_bytes(os.urandom(5000))
+mm.ALLOW_FILE.write_text("{}")
+answers.append("allow")
+out = mm.copy_file("build-box", "big.bin", "this-mac", str(TMP / "copied.bin"))
+check((TMP / "copied.bin").read_bytes() == (REMOTE / "big.bin").read_bytes() and "copied 5000 bytes" in out,
+      "copy_file copies between machines, byte for byte")
+answers.clear()
+out = mm.run_command("nowhere", "true")
+check(out.startswith("NOT RUN: no machine 'nowhere'") and "Only the user can add one" in out,
+      "a machine that isn't in the chat can't be used (the model can't add one)")
+answers.append("allow")
+out = mm.run_command("gone", "true")
+check("couldn't connect over SSH" in out, "a machine that can't be reached says so")
+n2 = len(seen)
+out = mm.run_command("bad", "true")
+check(out.startswith("NOT RUN: no machine 'bad'") and len(seen) == n2 and not Path("/tmp/x").exists(),
+      "an SSH destination that looks like an option isn't a machine at all (nothing asked, nothing run)")
+lines = [json.loads(x) for x in open(mm.LOG_FILE)]
+check(len(lines) >= 8 and {"time", "machine", "where", "action", "what", "how", "result"} <= set(lines[0])
+      and any(x["action"] == "write" and x["machine"] == "build-box" for x in lines),
+      "every action is logged: where, what, how it was decided, how it ended")
+check("build-box: build-box over SSH" in mm.list_machines() and "bad" not in mm.list_machines() and len(seen) == n2,
+      "list_machines says what the chat has, without asking")
+
+stop.set()
+print(f"machines checks: {failures} failure(s)")
+sys.exit(1 if failures else 0)

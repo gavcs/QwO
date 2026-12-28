@@ -658,6 +658,54 @@ inline QJsonObject codeRunnerServer(const QString &messagesPath) {
                        {"tool_timeout", 1000}};   // a run waits for your answer (up to 15 minutes), then runs
 }
 
+// Machines (python/mcp_machines.py): this Mac and others over SSH, which a chat's model may work on.
+// You add them to the chat (machines.json in its folder); each action asks through the code runner's
+// approvals folder; "Always on this machine" is kept in machines_allow.json; what was done is logged.
+struct MachinesPaths {
+    QString machines, allowFile, log;
+};
+
+inline MachinesPaths machinesPaths(const QString &messagesPath) {
+    const QString dir = QFileInfo(messagesPath).absolutePath();
+    return {dir + "/machines.json", dir + "/machines_allow.json", dir + "/machines.jsonl"};
+}
+
+inline QJsonArray chatMachines(const QString &messagesPath) {
+    QFile f(machinesPaths(messagesPath).machines);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(f.readAll()).array();
+}
+
+// The hosts named in ~/.ssh/config (no wildcards): only its Host lines are read.
+inline QStringList sshConfigHosts() {
+    QFile f(QDir::homePath() + QStringLiteral("/.ssh/config"));
+    QStringList out;
+    if (!f.open(QIODevice::ReadOnly))
+        return out;
+    static const QRegularExpression hostLine(QStringLiteral("^\\s*Host\\s+(.+)$"), QRegularExpression::CaseInsensitiveOption);
+    for (const QByteArray &raw : f.readAll().split('\n')) {
+        const QRegularExpressionMatch m = hostLine.match(QString::fromUtf8(raw).trimmed());
+        if (!m.hasMatch())
+            continue;
+        for (const QString &h : m.captured(1).split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts))
+            if (!h.contains('*') && !h.contains('?') && !h.startsWith('!') && !h.startsWith('-') && !out.contains(h))
+                out << h;
+    }
+    return out;
+}
+
+inline QJsonObject machinesServer(const QString &messagesPath) {
+    const MachinesPaths p = machinesPaths(messagesPath);
+    return QJsonObject{{"name", "machines"},
+                       {"transport", "stdio"},
+                       {"command", pythonProgram()},
+                       {"args", QJsonArray{pythonDir() + "/mcp_machines.py", "--machines", p.machines,
+                                           "--approvals", codeRunnerPaths(messagesPath).approvals,
+                                           "--allow-file", p.allowFile, "--log", p.log}},
+                       {"tool_timeout", 1000}};   // an action waits for your answer (up to 15 minutes)
+}
+
 inline QString writeSessionConfig(const LaunchConfig &c, const QString &historyPath = QString(),
                                   bool waitForServer = false) {
     const ProviderConfig provider = providerFor(c);
@@ -684,6 +732,8 @@ inline QString writeSessionConfig(const LaunchConfig &c, const QString &historyP
     }
     if (c.runCode && c.mode == LaunchConfig::PromptMode::Chat && !historyPath.isEmpty())
         servers.append(codeRunnerServer(historyPath));   // before the delegate: workers get it too
+    if (c.mode == LaunchConfig::PromptMode::Chat && !historyPath.isEmpty() && !chatMachines(historyPath).isEmpty())
+        servers.append(machinesServer(historyPath));     // the chat's machines (workers get them too, asking)
     const QJsonObject delegate = delegateServer(c, servers);
     if (!delegate.isEmpty())
         servers.append(delegate);

@@ -126,6 +126,14 @@ Requires the same toolchain as the app (Qt 6 via Homebrew, `clang++`) plus a
   plain HTTP to a stand-in server in scope, refusals (a host or port out of
   scope, a name that resolves to this Mac), the Unix socket, the ledger and its
   summary, and `serve` (a job's own proxy: on 127.0.0.1 too, ending with its job).
+- **`machines_checks.py`** — the machines server (`python/mcp_machines.py`), with
+  **`fake_ssh.py`** (a stand-in `ssh` that runs the remote command here) and a stand-in for the app
+  answering: this Mac and SSH run once allowed, after a request naming the machine as outside the
+  sandbox; denied runs nothing; the shell keeps its folder and exported variables; BatchMode and one
+  kept connection; Always is per machine; files written, read and copied byte for byte; a machine
+  not in the chat, one that can't be reached, and a destination that looks like an option; the log.
+  The walk-through checks the app's side: the machines server only in a chat with machines, the
+  card (⚠ On …, Always on this machine, no Allow all or danger mode), and danger mode leaving it alone.
 - **`pin_checks.py`** — MCP tool pinning (`python/mcp_pin.py`) between a client and
   **`fake_mcp_tools.py`** (a stand-in server whose tools are a file the checks change, and which says when
   they change): first use pins (a file only you can read); a changed or added tool blocks the server (no

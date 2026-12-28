@@ -608,6 +608,22 @@ set a target, and run a tool it installed, one approved command at a time.
 Its card is titled **Shell** and says where it starts. Each command is still
 a run of its own, in its own sandbox, with only what you allow it.
 
+**Machines.** Outside the sandbox, a chat can also work on real machines:
+this Mac, and others over SSH (a Windows one too, over its own OpenSSH
+server, in PowerShell). You add them on the Chat tab (**Machines → Add a
+machine…**: This Mac, a host from your SSH config, or any `user@host`); the
+model can't add one. Its tools (`run_command`, `read_file`, `write_file`,
+`list_processes`, `stop_process`, `copy_file`) run on the machine itself, as
+your account there, and every action asks first, on a card marked **⚠ On
+<machine>**: Allow once, **Always on this machine** (that machine only), or
+Deny. Allow all and danger mode never cover a machine. SSH is your own `ssh`:
+your keys, agent and `~/.ssh/config` sign in (QwO never reads a key), with no
+password prompt and only host keys you already trust (connect once yourself to
+add one), one connection per machine kept for 10 minutes. A machine's shell
+keeps its folder and exported variables between commands. Every action is
+logged in the chat's `machines.jsonl`. WinRM isn't there yet (it needs a
+WinRM client QwO doesn't have): use the Windows machine's OpenSSH server.
+
 **Long jobs.** For something that runs on (a listener, a scan, a build), the
 model uses `start_job`: once you allow it (its card, **Background job**, says
 how long it may run), it runs in the background in a sandbox of its own,
@@ -1227,6 +1243,7 @@ probes.
 | `vm/` (Swift) | `aiconsole-vm`: one program in a lightweight Linux VM of its own (Apple's Containerization), for the code runner; it also fetches the kernel. |
 | `python/sandbox.py`, `python/mcp_sandbox.py` | The code runner: one run in an Apple container, Docker or Seatbelt (the profile, limits, clean-up), and the MCP server that asks you (through files in the chat's `approvals/` folder) before each run. Each sandbox is a `Backend` in `sandbox.py`, and what a run may ask for goes by what its backend can do. |
 | `python/netscope.py`, `python/display.py`, `python/docker_job.py`, `vm/netfwd/` | The network scope's proxy (and a job's own, `netscope.py serve`); GUI programs' screen (Xvnc in the box, screenshots); a Docker job's helper on this Mac (ends it with QwO and on Stop, serves its screen through `docker exec`, removes a scope's relay and network); `netfwd`, the small static Linux program that carries the proxy and the screen into and out of a box. |
+| `python/mcp_machines.py` | Machines: this Mac and others over SSH (PowerShell on Windows) for the chat's model, each action asked through the code runner's approvals, Always per machine, a shell that keeps its folder and variables, and a log of what was done where. |
 | `python/mcp_pin.py`, `include/McpPins.h` | MCP tool pinning: the proxy each of your servers starts through (it pins a server's tools, blocks it when they change, and offers them again once approved), and the app's side (wrapping the session's servers, the popup that asks you, the pins file). |
 | `python/sandbox_systems.json`, `python/sandbox_switches.json` | The code runner's Linux systems and its opt-in switches (Settings → Sandbox), read by both the app and `sandbox.py`. |
 | `python/ghidra_bridge.py` | Runs the Reverse engineering plugin's `ghidra_bridge.py` (which starts the GhidraMCP bridge pointed at one specific Ghidra), for Ghidra servers set up before it moved into the plugin. |

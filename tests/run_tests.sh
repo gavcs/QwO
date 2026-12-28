@@ -267,6 +267,12 @@ if "$PYTHON" "$TESTS/display_checks.py" "$ROOT" "$TMP/display" > "$TMP/display_c
 then ok "$(grep -c '^  ok' "$TMP/display_checks.log") display checks (screenshots, the display job, its socket only yours)"
 else bad "display checks"; grep -E "FAILED|Error|error" "$TMP/display_checks.log" | head -10; fi
 
+echo "== machines: this Mac and others over SSH, every action asked =="
+mkdir -p "$TMP/machines"
+if "$PYTHON" "$TESTS/machines_checks.py" "$ROOT" "$TMP/machines" > "$TMP/machines_checks.log" 2>&1
+then ok "$(grep -c '^  ok' "$TMP/machines_checks.log") machines checks (asked first, kept state, SSH options, Always per machine, logged)"
+else bad "machines checks"; grep -E "FAILED|Error|error" "$TMP/machines_checks.log" | head -10; fi
+
 echo "== MCP tool pinning: a server's tools only as you approved them =="
 mkdir -p "$TMP/pins"
 if "$PYTHON" "$TESTS/pin_checks.py" "$ROOT" "$TMP/pins" > "$TMP/pin_checks.log" 2>&1

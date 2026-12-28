@@ -313,6 +313,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         m_chatRecord.workInline = inlineWork;                 // kept with the conversation
         history::save(m_chatRecord);
     });
+    // A chat's first machine (or its last one gone): its agent starts again with the machines server.
+    connect(m_chat, &ChatPage::machinesChanged, this, [this] {
+        if (m_chatRecord.isValid() && m_chat->isAgentRunning())
+            startChat();
+    });
     connect(m_chat, &ChatPage::settingsChangeRequested, this, &MainWindow::changeChatSettings);
     connect(m_chat, &ChatPage::settingsChanged, this, [this](const LaunchConfig &config) {
         statusBar()->showMessage(config.summary());
