@@ -5,7 +5,8 @@
 
 Appends each call (its arguments) to $FAKE_SSH_LOG. The command is run the way sshd would: its words
 joined with spaces, by /bin/sh -c, in $FAKE_SSH_HOME (a folder standing in for the remote home). A
-host named "down" fails to connect (exit 255).
+host named "down" fails to connect (exit 255), "stranger" has a host key this Mac doesn't know, and
+"locked" refuses the sign-in (both exit 255, as ssh does).
 """
 import json
 import os
@@ -23,5 +24,12 @@ while i < len(args) and args[i] != "--":
 host, command = args[i + 1], args[i + 2:]
 if host == "down":
     sys.stderr.write("ssh: connect to host down port 22: Connection refused\n")
+    sys.exit(255)
+if host == "stranger":
+    sys.stderr.write("No ED25519 host key is known for stranger and you have requested strict checking.\r\n"
+                     "Host key verification failed.\r\n")
+    sys.exit(255)
+if host.split("@")[-1] == "locked":
+    sys.stderr.write("me@locked: Permission denied (publickey,password).\r\n")
     sys.exit(255)
 sys.exit(subprocess.run(["/bin/sh", "-c", " ".join(command)], cwd=os.environ.get("FAKE_SSH_HOME") or None).returncode)

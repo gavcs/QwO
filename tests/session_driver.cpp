@@ -847,6 +847,22 @@ static void checkPluginHost() {
           }, 10000),
           "the plugin's note goes to the model with that message");
     waitFor([&] { return !chat.isBusy(); }, 10000);
+    // Changing the machines tells the model, with your next message (it may have asked long before).
+    chat.setMachines(QJsonArray{QJsonObject{{"name", "this-mac"}, {"transport", "local"}},
+                                QJsonObject{{"name", "lab"}, {"transport", "ssh"}, {"host", "root@lab"}}});
+    check(type(&chat, "what can you reach?") && waitFor([&] {
+              for (const QJsonObject &m : readLines(agentLog))
+                  if (m["type"] == "user" && m["content"] == "what can you reach?")
+                      for (const QJsonValue &n : m["notes"].toArray())
+                          if (n.toString().startsWith("The user changed this chat's machines") &&
+                              n.toString().contains("- lab: root@lab over SSH") &&
+                              n.toString().contains("never by running ssh on this-mac"))
+                              return true;
+              return false;
+          }, 10000),
+          "machines: changing the chat's machines tells the model, with the next message (each by name and how)");
+    waitFor([&] { return !chat.isBusy(); }, 10000);
+    chat.setMachines(QJsonArray());
     input->setPlainText("my half-typed message");
     host.call("tester.host", "command/run", {{"command", "t"}, {"args", "ask chat/send " + QString::fromUtf8(
         QJsonDocument(QJsonObject{{"chat", rec.id}, {"text", "/greet nobody"}}).toJson(QJsonDocument::Compact))}}, {});

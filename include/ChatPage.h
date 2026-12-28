@@ -117,6 +117,10 @@ public:
     void refreshPlugins();                    // the plugins changed: their panels, commands, file actions
     // A chat preset (a plugin's chat-preset): its system, instructions for the model, a first message.
     void applyPreset(const QJsonObject &preset);
+    // The chat's machines (machines.json in its folder); setting them tells the model with your next
+    // message, and starts its agent again when the first is added or the last removed.
+    QJsonArray machines() const;
+    void setMachines(const QJsonArray &list);
 
 signals:
     void backRequested();
@@ -206,8 +210,6 @@ private:
     void drawRunCode();                       // the Chat tab's "Run code" note, the Runs tab's empty line
     // Machines (python/mcp_machines.py): this Mac and others over SSH, which the chat's model may
     // work on, each action asked. You add them here (machines.json in the chat's folder).
-    QJsonArray machines() const;
-    void setMachines(const QJsonArray &list);
     void drawMachines();
     void addMachineMenu();
     bool usesApprovals() const { return m_config.runCode || !machines().isEmpty(); }

@@ -43,6 +43,8 @@ mm.MACHINES_FILE.write_text(json.dumps([
     {"name": "this-mac", "transport": "local"},
     {"name": "build-box", "transport": "ssh", "host": "build-box"},
     {"name": "gone", "transport": "ssh", "host": "down"},
+    {"name": "new-box", "transport": "ssh", "host": "stranger"},
+    {"name": "keyless", "transport": "ssh", "host": "me@locked"},
     {"name": "bad", "transport": "ssh", "host": "-oProxyCommand=touch /tmp/x"}]))
 
 # The app, standing in: answers each request as told, and keeps what it saw.
@@ -123,6 +125,16 @@ check(out.startswith("NOT RUN: no machine 'nowhere'") and "Only the user can add
 answers.append("allow")
 out = mm.run_command("gone", "true")
 check("couldn't connect over SSH" in out, "a machine that can't be reached says so")
+answers.append("allow")
+out = mm.run_command("new-box", "true")
+check("doesn't trust that machine's host key" in out and "ssh stranger" in out,
+      "...and an unknown host key says so, with what the user can do (connect once themselves)")
+answers.append("allow")
+out = mm.read_file("keyless", "notes.txt")
+check("couldn't sign in over SSH" in out and "ssh-copy-id me@locked" in out,
+      "...and a refused sign-in (no key there) says so, with how to set one up")
+check("never by running ssh" in mm.mcp.instructions and "don't run ssh from this-mac" in (mm.run_command.__doc__ or ""),
+      "the model is told to reach a machine by its name, not by ssh on this Mac")
 n2 = len(seen)
 out = mm.run_command("bad", "true")
 check(out.startswith("NOT RUN: no machine 'bad'") and len(seen) == n2 and not Path("/tmp/x").exists(),

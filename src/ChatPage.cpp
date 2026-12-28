@@ -883,7 +883,8 @@ void ChatPage::begin(const LaunchConfig &config, const Command &agentCommand, co
     stopAgent();
     m_config = config;
     m_queuedSends.clear();                    // a plugin's message or note was for the chat before
-    m_pendingNotes.clear();
+    if (messagesPath != m_messagesPath)       // (the same chat starting again keeps them: a machine added, say)
+        m_pendingNotes.clear();
     m_turnActive = false;
     m_configuring = false;
     syncControls();
@@ -4047,6 +4048,24 @@ void ChatPage::setMachines(const QJsonArray &list) {
             m_approvalWatch->addPath(dir);
     }
     drawMachines();
+    // The model is told with your next message: it may have asked list_machines long before, and
+    // would otherwise go on as if the list hadn't changed (and reach a new machine some other way).
+    QStringList now;
+    for (const QJsonValue &v : list) {
+        const QJsonObject o = v.toObject();
+        now << (o.value("transport").toString() == QLatin1String("local")
+                    ? QStringLiteral("- %1: this Mac, as the user").arg(o.value("name").toString())
+                    : QStringLiteral("- %1: %2 over SSH%3").arg(o.value("name").toString(), o.value("host").toString(),
+                                                              o.value("shell").toString() == QLatin1String("powershell")
+                                                                  ? QStringLiteral(" (PowerShell)") : QString()));
+    }
+    m_pendingNotes.removeIf([](const QString &n) { return n.startsWith(QLatin1String("The user changed this chat's machines")); });
+    m_pendingNotes << (now.isEmpty()
+                           ? QStringLiteral("The user changed this chat's machines: there are none now, so the "
+                                            "machines tools are gone.")
+                           : QStringLiteral("The user changed this chat's machines. Now:\n%1\nWork on each by its "
+                                            "name with the machines tools, never by running ssh on this-mac.")
+                                 .arg(now.join('\n')));
     // The chat's agent gets the machines server (or loses it) by starting again; the list itself
     // is read on every action.
     if (had != !list.isEmpty()) {

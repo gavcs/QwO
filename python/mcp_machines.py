@@ -67,7 +67,10 @@ mcp = FastMCP("machines", log_level="WARNING", instructions=(
     "delete anything that account can. Each action asks the user first. Prefer the code runner's sandbox "
     "for anything that doesn't need a real machine. Say what each action is for (purpose). A machine's "
     "shell keeps its folder and exported variables between run_command calls. A Windows machine runs "
-    "PowerShell. You can't add machines: ask the user to add one in the chat (Machines, on the Chat tab)."))
+    "PowerShell. You can't add machines: ask the user to add one in the chat (Machines, on the Chat tab). "
+    "Reach another machine only by its name here, never by running ssh, scp or another remote login on "
+    "this-mac: the user added it the way it should be reached (its user, its address). The user may add "
+    "or remove machines during the chat: call list_machines again when they mention one."))
 
 
 # --------------------------------------------------------------------------- machines
@@ -230,6 +233,34 @@ def log(m: dict, action: str, what: str, how: str, result: str) -> None:
                                 "result": result[:300], "who": WHO}) + "\n")
 
 
+def ssh_trouble(err: str) -> str:
+    """What went wrong when ssh itself failed (exit code 255), said so the model can tell the user."""
+    e = err.lower()
+    if "host key verification failed" in e or "no " in e and "host key is known" in e:
+        return ("couldn't connect over SSH: this Mac doesn't trust that machine's host key yet. Ask the user "
+                "to connect once themselves in Terminal (ssh HOST) and check the key it shows; don't work "
+                "around it")
+    if "remote host identification has changed" in e:
+        return ("couldn't connect over SSH: the machine's host key CHANGED since this Mac last saw it (a "
+                "reinstall, or someone in between). Tell the user; don't work around it")
+    if "permission denied" in e:
+        return ("couldn't sign in over SSH: the machine refused this Mac's keys, and no password is asked "
+                "here. The user can set up a key for it (ssh-copy-id HOST in Terminal, once), or check the "
+                "user name in the machine's address (user@host)")
+    if "could not resolve hostname" in e:
+        return "couldn't connect over SSH: that host name isn't known (check the machine's address)"
+    if "timed out" in e:
+        return "couldn't connect over SSH: the machine didn't answer in time (off, or the network is down)"
+    return "couldn't connect over SSH (exit code 255)"
+
+
+def _err(m: dict, code: int, err: bytes) -> str:
+    e = err.decode("utf-8", errors="replace").strip()
+    if code == 255 and m["transport"] == "ssh":
+        return ssh_trouble(e).replace("HOST", m["host"])
+    return e or f"exit code {code}"
+
+
 def _cut(text: str) -> str:
     return text if len(text) <= MAX_OUTPUT else text[:MAX_OUTPUT] + f"\n...[{len(text) - MAX_OUTPUT} more characters]"
 
@@ -324,7 +355,8 @@ def list_machines() -> str:
 def run_command(machine: str, command: str, purpose: str = "", timeout_seconds: int = 120) -> str:
     """Run a shell command on one of the chat's machines (bash; PowerShell on Windows), after the user
     approves it. It starts in the folder the last command on that machine ended in, with the variables
-    it exported. Not sandboxed: it runs as the user's account there."""
+    it exported. Not sandboxed: it runs as the user's account there. For another machine, give its name
+    as `machine`: don't run ssh from this-mac to reach it."""
     m, why = _machine(machine)
     if m is None:
         return why
@@ -339,7 +371,7 @@ def run_command(machine: str, command: str, purpose: str = "", timeout_seconds: 
     text = _keep_state(m, out.decode("utf-8", errors="replace"))
     status = f"stopped at the time limit ({timeout} s)" if timed_out else f"exit code {code}"
     if code == 255 and m["transport"] == "ssh" and not text.strip():
-        status = "couldn't connect over SSH (exit code 255)"
+        status = ssh_trouble(err.decode("utf-8", errors="replace")).replace("HOST", m["host"])
     res = f"on {m['name']} ({where(m)}) · {how}\n{status} · {time.monotonic() - t0:.2f} s"
     if text.strip():
         res += "\n--- stdout ---\n" + _cut(text.rstrip("\n"))
@@ -368,7 +400,7 @@ def read_file(machine: str, path: str, purpose: str = "") -> str:
     else:
         code, data, err, _ = run_on(m, f"head -c {MAX_FILE} -- {shlex.quote(path)}", timeout=120)
     if code != 0:
-        msg = err.decode("utf-8", errors="replace").strip() or f"exit code {code}"
+        msg = _err(m, code, err)
         log(m, "read", path, how, msg)
         return report(rid, f"COULD NOT READ {path} on {m['name']}: {msg}")
     log(m, "read", path, how, f"{len(data)} bytes")
@@ -395,7 +427,7 @@ def write_file(machine: str, path: str, content: str, purpose: str = "") -> str:
         code, _, err, _ = run_on(m, script, timeout=120)
     else:
         code, _, err, _ = run_on(m, f"cat > {shlex.quote(path)}", timeout=120, stdin=data)
-    result = "written" if code == 0 else (err.decode("utf-8", errors="replace").strip() or f"exit code {code}")
+    result = "written" if code == 0 else _err(m, code, err)
     log(m, "write", path, how, result)
     return report(rid, f"{path} on {m['name']} · {how}\n{result}")
 
@@ -431,7 +463,7 @@ def stop_process(machine: str, pid: int, purpose: str = "") -> str:
         log(m, "stop", str(pid), how, "not stopped")
         return report(rid, f"NOT STOPPED: {how}")
     code, _, err, _ = run_on(m, f"Stop-Process -Id {pid}" if windows(m) else f"kill {pid}", timeout=30)
-    result = "stopped" if code == 0 else (err.decode("utf-8", errors="replace").strip() or f"exit code {code}")
+    result = "stopped" if code == 0 else _err(m, code, err)
     log(m, "stop", str(pid), how, result)
     return report(rid, f"process {pid} on {m['name']} · {how}\n{result}")
 
@@ -456,10 +488,10 @@ def copy_file(from_machine: str, from_path: str, to_machine: str, to_path: str, 
         return report(rid, f"NOT COPIED: {how}")
     code, data, err, _ = run_on(src, f"head -c {MAX_COPY + 1} -- {shlex.quote(from_path)}", timeout=600)
     if code != 0 or len(data) > MAX_COPY:
-        msg = "larger than 200 MB" if code == 0 else (err.decode("utf-8", errors="replace").strip() or f"exit {code}")
+        msg = "larger than 200 MB" if code == 0 else _err(src, code, err)
         return report(rid, f"NOT COPIED: couldn't read {from_path} on {src['name']}: {msg}")
     code, _, err, _ = run_on(dst, f"cat > {shlex.quote(to_path)}", timeout=600, stdin=data)
-    result = f"copied {len(data)} bytes" if code == 0 else (err.decode("utf-8", errors="replace").strip() or f"exit {code}")
+    result = f"copied {len(data)} bytes" if code == 0 else _err(dst, code, err)
     log(dst, "copy", f"{from_machine}:{from_path} -> {to_path}", how, result)
     return report(rid, f"{from_machine}:{from_path} → {to_machine}:{to_path} · {how}\n{result}")
 
