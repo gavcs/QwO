@@ -4111,6 +4111,16 @@ void ChatPage::drawMachines() {
         label->setWordWrap(true);
         label->setToolTip("Not sandboxed: the model's commands run there as your account, each one asked first");
         h->addWidget(label, 1);
+        if (m.value("transport").toString() == QLatin1String("ssh")) {
+            auto *signIn = new QPushButton(QStringLiteral("Sign in"));
+            signIn->setObjectName("signInMachine");
+            signIn->setToolTip("For a machine that takes a password, or a host key you haven't checked yet: opens "
+                               "Terminal, where you type the password into ssh itself (QwO and the model never see "
+                               "it). The chat then uses that connection, for 4 hours after it was last used.");
+            const QString host = m.value("host").toString();
+            connect(signIn, &QPushButton::clicked, this, [this, name, host] { signInMachine(name, host); });
+            h->addWidget(signIn, 0, Qt::AlignTop);
+        }
         auto *remove = new QToolButton;
         remove->setObjectName("removeMachine");
         remove->setText(QStringLiteral("✕"));
@@ -4130,6 +4140,31 @@ void ChatPage::drawMachines() {
     note->setObjectName("subtle");
     note->setWordWrap(true);
     v->addWidget(note);
+}
+
+void ChatPage::signInMachine(const QString &name, const QString &host) {
+    const QString dir = commands::sshControlDir();
+    if (dir.isEmpty() || host.isEmpty() || host.startsWith('-') || host.contains(QRegularExpression(QStringLiteral("\\s")))) {
+        popup::warning(this, "Sign in", dir.isEmpty()
+            ? QStringLiteral("Couldn't keep the connection in /tmp/qwo-ssh-%1: it isn't yours alone (another "
+                             "account's, or a link). Remove it, then try again.").arg(::getuid())
+            : QStringLiteral("%1 isn't an SSH address.").arg(host));
+        return;
+    }
+    // A script Terminal runs (it removes itself): only ssh asks for the password.
+    const QString path = QStringLiteral("%1/sign-in-%2.command").arg(dir, QString::number(QDateTime::currentMSecsSinceEpoch()));
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        popup::warning(this, "Sign in", QStringLiteral("Couldn't write %1.").arg(path));
+        return;
+    }
+    f.write(commands::sshSignInScript(name, host, dir).toUtf8());
+    f.close();
+    f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    const QString terminal = qEnvironmentVariable("AI_CONSOLE_TERMINAL");   // (tests: a stand-in)
+    if (!(terminal.isEmpty() ? QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-a"), QStringLiteral("Terminal"), path})
+                             : QProcess::startDetached(terminal, {path})))
+        popup::warning(this, "Sign in", "Couldn't open Terminal.");
 }
 
 void ChatPage::addMachineMenu() {

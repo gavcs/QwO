@@ -21,6 +21,9 @@ os.environ["FAKE_SSH_LOG"] = str(TMP / "ssh.jsonl")
 REMOTE = TMP / "remote-home"
 REMOTE.mkdir(exist_ok=True)
 os.environ["FAKE_SSH_HOME"] = str(REMOTE)
+MASTERS = TMP / "masters"
+MASTERS.mkdir(parents=True, exist_ok=True)
+os.environ["FAKE_SSH_MASTERS"] = str(MASTERS)
 sys.path.insert(0, str(ROOT / "python"))
 import mcp_machines as mm  # noqa: E402
 
@@ -131,7 +134,7 @@ check("doesn't trust that machine's host key" in out and "ssh stranger" in out,
       "...and an unknown host key says so, with what the user can do (connect once themselves)")
 answers.append("allow")
 out = mm.read_file("keyless", "notes.txt")
-check("couldn't sign in over SSH" in out and "ssh-copy-id me@locked" in out,
+check("couldn't sign in over SSH" in out and "ssh-copy-id me@locked" in out and "Sign in on the machine's row" in out,
       "...and a refused sign-in (no key there) says so, with how to set one up")
 check("never by running ssh" in mm.mcp.instructions and "don't run ssh from this-mac" in (mm.run_command.__doc__ or ""),
       "the model is told to reach a machine by its name, not by ssh on this Mac")
@@ -145,6 +148,31 @@ check(len(lines) >= 8 and {"time", "machine", "where", "action", "what", "how", 
       "every action is logged: where, what, how it was decided, how it ended")
 check("build-box: build-box over SSH" in mm.list_machines() and "bad" not in mm.list_machines() and len(seen) == n2,
       "list_machines says what the chat has, without asking")
+
+# A connection you opened (Sign in, in Terminal) is left open at the end; one this opened is ended.
+mm.MACHINES_FILE.write_text(json.dumps([{"name": "mine", "transport": "ssh", "host": "signed-in"},
+                                        {"name": "its", "transport": "ssh", "host": "build-box"}]))
+(MASTERS / "signed-in").write_text("")
+mm.ALLOW_FILE.write_text(json.dumps({"mine": True, "its": True}))
+mm._looked.clear()
+mm._theirs.clear()
+mm.run_command("mine", "true")
+mm.run_command("its", "true")
+before = len(open(TMP / "ssh.jsonl").readlines())
+Path(mm.CONTROL_DIR).mkdir(exist_ok=True)       # (shared with Terminal: not this one's to remove)
+mm._cleanup()
+ended = [json.loads(x) for x in open(TMP / "ssh.jsonl").readlines()[before:]]
+ended = [c[c.index("--") + 1] for c in ended if "-O" in c and c[c.index("-O") + 1] == "exit"]
+check(ended == ["build-box"] and Path(mm.CONTROL_DIR).is_dir(),
+      "at the end, a connection you opened from Terminal is left open, the ones this opened are ended, "
+      "and the shared folder stays")
+d = TMP / "shared"
+check(mm.private_dir(str(d)) == str(d) and (d.stat().st_mode & 0o777) == 0o700,
+      "the folder shared with Terminal is made yours alone (0700)")
+os.chmod(d, 0o755)
+(TMP / "link").symlink_to(d)
+check(mm.private_dir(str(d)) == "" and mm.private_dir(str(TMP / "link")) == "",
+      "...and isn't used if others can open it, or it's a link")
 
 stop.set()
 print(f"machines checks: {failures} failure(s)")

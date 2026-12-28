@@ -16,7 +16,10 @@ Which machines (`--machines`, the chat's machines.json; you add them in the chat
 
 SSH is your own ssh: your keys, agent and ~/.ssh/config sign in (this never reads a key). It runs
 with BatchMode (no password prompt) and the host keys you already trust (connect once yourself to
-add one); one connection per machine (ControlMaster), kept for 10 minutes. A Windows machine is
+add one); one connection per machine (ControlMaster), kept for 10 minutes. A machine that takes a
+password: you sign in from Terminal (the machine's Sign in, in the chat), typing it into ssh itself,
+and that connection, kept in the same folder (`--control-dir`, yours only), is what this uses; it's
+never ended here. A Windows machine is
 reached over its own OpenSSH server, its commands run in PowerShell. A shell keeps its folder and the
 variables it exported from one command to the next, per machine, as run_shell does.
 
@@ -35,6 +38,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -58,6 +62,9 @@ WHO = ""
 PARENT = os.getppid()
 SSH = os.environ.get("AI_CONSOLE_SSH", "ssh")
 CONTROL_DIR = ""
+OWN_CONTROL_DIR = False              # made here (so removed at the end), not the one shared with Terminal
+_theirs: set[str] = set()            # machines whose connection was open before this used it (yours)
+_looked: set[str] = set()
 STATE: dict[str, dict] = {}          # per machine: {"dir": ..., "env": {...}, "base": {...}}
 _pending: set[Path] = set()
 
@@ -115,8 +122,21 @@ def ssh_base(m: dict) -> list[str]:
             "-o", f"ControlPath={CONTROL_DIR}/%C", "-o", "ControlPersist=600", "-T", "--", host]
 
 
+def _note_theirs(m: dict) -> None:
+    """Before this first uses a machine: is a connection to it already open (you signed in)? Then it's
+    left open at the end."""
+    if m["transport"] != "ssh" or m["name"] in _looked:
+        return
+    _looked.add(m["name"])
+    with contextlib.suppress(Exception):
+        if subprocess.run(ssh_base(m)[:-2] + ["-O", "check", "--", m["host"]], capture_output=True,
+                          timeout=5).returncode == 0:
+            _theirs.add(m["name"])
+
+
 def run_on(m: dict, script: str, *, timeout: float, stdin: bytes | None = None) -> tuple[int, bytes, bytes, bool]:
     """Run `script` on the machine: bash (or PowerShell) reading it from stdin. (code, out, err, timed out)."""
+    _note_theirs(m)
     if windows(m):
         encoded = base64.b64encode(script.encode("utf-16-le")).decode()
         cmd = ssh_base(m) + ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
@@ -245,8 +265,9 @@ def ssh_trouble(err: str) -> str:
                 "reinstall, or someone in between). Tell the user; don't work around it")
     if "permission denied" in e:
         return ("couldn't sign in over SSH: the machine refused this Mac's keys, and no password is asked "
-                "here. The user can set up a key for it (ssh-copy-id HOST in Terminal, once), or check the "
-                "user name in the machine's address (user@host)")
+                "here. Ask the user to click Sign in on the machine's row (Machines, on the Chat tab): they "
+                "type the password into ssh in Terminal, and then try again. Or they can set up a key "
+                "(ssh-copy-id HOST in Terminal, once), or check the user name in the machine's address")
     if "could not resolve hostname" in e:
         return "couldn't connect over SSH: that host name isn't known (check the machine's address)"
     if "timed out" in e:
@@ -498,6 +519,20 @@ def copy_file(from_machine: str, from_path: str, to_machine: str, to_path: str, 
 
 # --------------------------------------------------------------------------- start and end
 
+def private_dir(path: str) -> str:
+    """The folder, made if need be, only if it's yours alone: a real folder (not a link), owned by you,
+    nobody else's to open (it may be in /tmp). "" if not."""
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(path, 0o700)
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return ""
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        return ""
+    return path
+
+
 def _cleanup() -> None:
     for p in list(_pending):
         for f in (p, p.with_name(p.stem + ".answer.json")):
@@ -505,28 +540,32 @@ def _cleanup() -> None:
                 f.unlink()
     if CONTROL_DIR:
         for m in machines():
-            if m["transport"] == "ssh":
+            if m["transport"] == "ssh" and m["name"] in _looked and m["name"] not in _theirs:
                 with contextlib.suppress(Exception):
                     subprocess.run(ssh_base(m)[:-2] + ["-O", "exit", "--", m["host"]], capture_output=True, timeout=5)
-        shutil.rmtree(CONTROL_DIR, ignore_errors=True)
+        if OWN_CONTROL_DIR:
+            shutil.rmtree(CONTROL_DIR, ignore_errors=True)
 
 
 def main(argv=None) -> None:
-    global MACHINES_FILE, APPROVALS, ALLOW_FILE, LOG_FILE, WHO, CONTROL_DIR
+    global MACHINES_FILE, APPROVALS, ALLOW_FILE, LOG_FILE, WHO, CONTROL_DIR, OWN_CONTROL_DIR
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--machines", required=True, help="the chat's machines (machines.json)")
     ap.add_argument("--approvals", help="folder where requests wait for the app's answer")
     ap.add_argument("--allow-file", help="machines_allow.json: Always on a machine")
     ap.add_argument("--log", help="machines.jsonl: what was done where")
     ap.add_argument("--who", default="", help="who asks, shown with each request")
+    ap.add_argument("--control-dir", help="where SSH connections are kept (shared with Terminal's Sign in)")
     a = ap.parse_args(argv)
     MACHINES_FILE = Path(a.machines).expanduser()
     APPROVALS = Path(a.approvals).expanduser() if a.approvals else None
     ALLOW_FILE = Path(a.allow_file).expanduser() if a.allow_file else None
     LOG_FILE = Path(a.log).expanduser() if a.log else None
     WHO = a.who or os.environ.get("AI_CONSOLE_WORKER", "")
-    CONTROL_DIR = tempfile.mkdtemp(prefix="qwo-ssh-")     # (short: a socket's path is at most 104 bytes)
-    os.chmod(CONTROL_DIR, 0o700)
+    CONTROL_DIR = private_dir(a.control_dir) if a.control_dir else ""
+    if not CONTROL_DIR:                                  # (short: a socket's path is at most 104 bytes)
+        CONTROL_DIR, OWN_CONTROL_DIR = tempfile.mkdtemp(prefix="qwo-ssh-"), True
+        os.chmod(CONTROL_DIR, 0o700)
     atexit.register(_cleanup)
     signal.signal(signal.SIGTERM, lambda *_: (_cleanup(), os._exit(0)))
     mcp.run()

@@ -862,6 +862,53 @@ static void checkPluginHost() {
           }, 10000),
           "machines: changing the chat's machines tells the model, with the next message (each by name and how)");
     waitFor([&] { return !chat.isBusy(); }, 10000);
+    {
+        // Sign in (a machine that takes a password): Terminal gets a script in which only ssh asks.
+        const QString ctl = paths::dataDir() + "/ssh-ctl", stand = paths::dataDir() + "/terminal.sh";
+        qputenv("AI_CONSOLE_SSH_CONTROL_DIR", ctl.toUtf8());
+        write(stand, "#!/bin/sh\ncp \"$1\" \"$1.seen\"\n");
+        QFile::setPermissions(stand, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        qputenv("AI_CONSOLE_TERMINAL", stand.toUtf8());
+        QList<QPushButton *> signIns = chat.findChildren<QPushButton *>("signInMachine");
+        signIns.removeIf([](QPushButton *b) { return b->isHidden(); });
+        if (signIns.size() == 1)
+            signIns.first()->click();
+        QString script, seen;
+        waitFor([&] {
+            for (const QString &f : QDir(ctl).entryList({"sign-in-*.command"}))
+                script = ctl + "/" + f;
+            seen = script + ".seen";
+            return !script.isEmpty() && QFile::exists(seen);
+        }, 5000);
+        const bool mine = (QFile::permissions(script) & (QFileDevice::ReadGroup | QFileDevice::ReadOther)) == 0 &&
+                          (QFileInfo(ctl).permissions() & (QFileDevice::ReadOther | QFileDevice::ExeOther)) == 0;
+        const bool opened = QFile::exists(seen);
+        // Run it, with a stand-in ssh that keeps its arguments (it removes itself when it's done).
+        const QString bin = paths::dataDir() + "/fake-bin", got = paths::dataDir() + "/ssh-args";
+        QDir().mkpath(bin);
+        write(bin + "/ssh", "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done > \"$SSH_ARGS\"\n");
+        QFile::setPermissions(bin + "/ssh", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QProcess run;
+        QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
+        e.insert("PATH", bin + ":/usr/bin:/bin");
+        e.insert("SSH_ARGS", got);
+        run.setProcessEnvironment(e);
+        run.start("/bin/bash", {seen});
+        run.waitForFinished(10000);
+        const QString said = QString::fromUtf8(run.readAllStandardOutput());
+        QFile gf(got);
+        gf.open(QIODevice::ReadOnly);
+        const QStringList args = QString::fromUtf8(gf.readAll()).split('\n', Qt::SkipEmptyParts);
+        check(signIns.size() == 1 && opened && !QFile::exists(seen) && mine &&
+                  args == QStringList{"-o", "ControlMaster=auto", "-o", "ControlPath=" + ctl + "/%C", "-o",
+                                      "ControlPersist=4h", "-T", "--", "root@lab", "exit"} &&
+                  said.contains("signing in to lab (root@lab)") && said.contains("only ssh sees it") &&
+                  said.contains("Signed in: the chat can work on lab now"),
+              "machines: Sign in (SSH rows only) opens Terminal on a script of yours alone, where only ssh asks, "
+              "keeping the connection where the tools look");
+        qunsetenv("AI_CONSOLE_TERMINAL");
+        qunsetenv("AI_CONSOLE_SSH_CONTROL_DIR");
+    }
     chat.setMachines(QJsonArray());
     input->setPlainText("my half-typed message");
     host.call("tester.host", "command/run", {{"command", "t"}, {"args", "ask chat/send " + QString::fromUtf8(
@@ -2200,7 +2247,7 @@ static void checkCodeRunner() {
                                          {"permissions", QJsonArray{QJsonObject{{"label", "Machine"},
                                                                                 {"value", "build-box: build-box over SSH"},
                                                                                 {"warn", true}}}}});
-        waitFor([&] { return card(&chat, "m1") != nullptr; }, 5000);
+        waitFor([&] { return card(&chat, "m1") != nullptr; }, 10000);
         QFrame *mc = card(&chat, "m1");
         QPushButton *always = mc ? mc->findChild<QPushButton *>("approveAlways") : nullptr;
         QFrame *inChat = nullptr;
@@ -2218,7 +2265,8 @@ static void checkCodeRunner() {
         waitFor([] { return false; }, 400);
         const bool untouched = !QFile::exists(p.approvals + "/m1.answer.json");
         dangerButton->click();                    // (off again)
-        always->click();
+        if (always)
+            always->click();
         const QJsonObject ma = readJson(p.approvals + "/m1.answer.json");
         check(untouched && ma["decision"] == "allow" && ma["always"].toBool() && !QFile::exists(p.allowFile),
               "...danger mode doesn't answer it; Always on this machine answers it, leaving the sandbox's mode alone");

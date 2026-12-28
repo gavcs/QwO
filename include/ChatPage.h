@@ -212,6 +212,7 @@ private:
     // work on, each action asked. You add them here (machines.json in the chat's folder).
     void drawMachines();
     void addMachineMenu();
+    void signInMachine(const QString &name, const QString &host);   // in Terminal: you type the password into ssh
     bool usesApprovals() const { return m_config.runCode || !machines().isEmpty(); }
     void probeDocker(bool now = false);       // is Docker running? (at most every 15 s unless `now`)
     void setUpVm(bool fromKata);              // fetch Apple containers' kernel (vm_kernel.json)

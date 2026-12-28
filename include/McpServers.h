@@ -12,6 +12,8 @@
 #include <QStandardPaths>
 #include <QString>
 #include <QStringList>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "Commands.h"
 #include "Contributions.h"
 #include "McpPins.h"
@@ -677,6 +679,40 @@ inline QJsonArray chatMachines(const QString &messagesPath) {
     return QJsonDocument::fromJson(f.readAll()).array();
 }
 
+// Where SSH connections are kept open (ssh's ControlPath), shared by the machines server and the
+// Terminal you sign in from: /tmp/qwo-ssh-<uid> (a socket's path is at most 104 bytes). Only if it's
+// yours alone (a real folder, owned by you, nobody else's to open); "" if not.
+inline QString sshControlDir() {
+    const QString env = qEnvironmentVariable("AI_CONSOLE_SSH_CONTROL_DIR");
+    const QString dir = env.isEmpty() ? QStringLiteral("/tmp/qwo-ssh-%1").arg(::getuid()) : env;
+    const QByteArray d = QFile::encodeName(dir);
+    ::mkdir(d.constData(), 0700);
+    struct stat st;
+    if (::lstat(d.constData(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::getuid() || (st.st_mode & 077))
+        return {};
+    return dir;
+}
+
+// Signing in to an SSH machine from Terminal, for one that takes a password: you type it into ssh
+// itself (QwO and the model never see it). The connection it opens is kept in sshControlDir() for
+// 4 hours after its last use, and the machines tools use it. Also where you check a new host key.
+inline QString sshSignInScript(const QString &name, const QString &host, const QString &controlDir) {
+    auto q = [](QString t) { return QStringLiteral("'") + t.replace(QStringLiteral("'"), QStringLiteral("'\\''")) + QStringLiteral("'"); };
+    return QStringLiteral(
+               "#!/bin/bash\n"
+               "rm -f -- \"$0\"\n"
+               "printf '%s\\n' %1 'Type the password when ssh asks for it: only ssh sees it, not QwO or the model.' ''\n"
+               "if ssh -o ControlMaster=auto -o %2 -o ControlPersist=4h -T -- %3 exit; then\n"
+               "  printf '\\n%s\\n' %4\n"
+               "else\n"
+               "  printf '\\n%s\\n' 'Not signed in. You can close this window and try again from the chat.'\n"
+               "fi\n")
+        .arg(q(QStringLiteral("QwO: signing in to %1 (%2).").arg(name, host)),
+             q(QStringLiteral("ControlPath=%1/%C").arg(controlDir)), q(host),
+             q(QStringLiteral("Signed in: the chat can work on %1 now. The connection stays open for 4 hours after "
+                              "it was last used. You can close this window.").arg(name)));
+}
+
 // The hosts named in ~/.ssh/config (no wildcards): only its Host lines are read.
 inline QStringList sshConfigHosts() {
     QFile f(QDir::homePath() + QStringLiteral("/.ssh/config"));
@@ -697,12 +733,15 @@ inline QStringList sshConfigHosts() {
 
 inline QJsonObject machinesServer(const QString &messagesPath) {
     const MachinesPaths p = machinesPaths(messagesPath);
+    QJsonArray args{pythonDir() + "/mcp_machines.py", "--machines", p.machines,
+                    "--approvals", codeRunnerPaths(messagesPath).approvals, "--allow-file", p.allowFile, "--log", p.log};
+    const QString control = sshControlDir();
+    if (!control.isEmpty())
+        args << "--control-dir" << control;          // (shared with Sign in, in Terminal)
     return QJsonObject{{"name", "machines"},
                        {"transport", "stdio"},
                        {"command", pythonProgram()},
-                       {"args", QJsonArray{pythonDir() + "/mcp_machines.py", "--machines", p.machines,
-                                           "--approvals", codeRunnerPaths(messagesPath).approvals,
-                                           "--allow-file", p.allowFile, "--log", p.log}},
+                       {"args", args},
                        {"tool_timeout", 1000}};   // an action waits for your answer (up to 15 minutes)
 }
 

@@ -618,8 +618,13 @@ your account there, and every action asks first, on a card marked **⚠ On
 <machine>**: Allow once, **Always on this machine** (that machine only), or
 Deny. Allow all and danger mode never cover a machine. SSH is your own `ssh`:
 your keys, agent and `~/.ssh/config` sign in (QwO never reads a key), with no
-password prompt and only host keys you already trust (connect once yourself to
-add one), one connection per machine kept for 10 minutes. A machine's shell
+password prompt and only host keys you already trust, one connection per machine
+kept for 10 minutes. For a machine that takes a password, or one whose host key
+you haven't checked yet, click **Sign in** on its row: Terminal opens and `ssh`
+itself asks (QwO and the model never see the password), and the connection it
+opens, kept in `/tmp/qwo-ssh-<uid>` (yours alone) for 4 hours after its last
+use, is the one the tools use. When you add or remove a machine, the model is
+told with your next message. A machine's shell
 keeps its folder and exported variables between commands. Every action is
 logged in the chat's `machines.jsonl`. WinRM isn't there yet (it needs a
 WinRM client QwO doesn't have): use the Windows machine's OpenSSH server.
