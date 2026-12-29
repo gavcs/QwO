@@ -114,8 +114,19 @@ def windows(m: dict) -> bool:
     return m.get("shell") == "powershell"
 
 
+WITH_PORT = re.compile(r"^(?!ssh://)([^\s@/]+@)?(\[[^\]]+\]|[^:\s@/\[\]]+):(\d{1,5})$")
+
+
+def destination(host: str) -> str:
+    """What ssh takes for the machine's address: user@host:port (or [v6]:port) becomes
+    ssh://user@host:port, which ssh reads as a port (plain ssh would take "host:port" for a name)."""
+    host = str(host).strip()
+    m = WITH_PORT.match(host)
+    return f"ssh://{m[1] or ''}{m[2]}:{m[3]}" if m else host
+
+
 def ssh_base(m: dict) -> list[str]:
-    host = str(m["host"]).strip()
+    host = destination(m["host"])
     if host.startswith("-") or any(c.isspace() for c in host):
         raise ValueError(f"not an SSH destination: {host!r}")
     return [SSH, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ControlMaster=auto",
@@ -129,7 +140,7 @@ def _note_theirs(m: dict) -> None:
         return
     _looked.add(m["name"])
     with contextlib.suppress(Exception):
-        if subprocess.run(ssh_base(m)[:-2] + ["-O", "check", "--", m["host"]], capture_output=True,
+        if subprocess.run(ssh_base(m)[:-2] + ["-O", "check", "--", destination(m["host"])], capture_output=True,
                           timeout=5).returncode == 0:
             _theirs.add(m["name"])
 
@@ -542,7 +553,7 @@ def _cleanup() -> None:
         for m in machines():
             if m["transport"] == "ssh" and m["name"] in _looked and m["name"] not in _theirs:
                 with contextlib.suppress(Exception):
-                    subprocess.run(ssh_base(m)[:-2] + ["-O", "exit", "--", m["host"]], capture_output=True, timeout=5)
+                    subprocess.run(ssh_base(m)[:-2] + ["-O", "exit", "--", destination(m["host"])], capture_output=True, timeout=5)
         if OWN_CONTROL_DIR:
             shutil.rmtree(CONTROL_DIR, ignore_errors=True)
 

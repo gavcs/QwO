@@ -4223,19 +4223,20 @@ void ChatPage::addMachineMenu() {
         bool ok = false;
         const QString host = QInputDialog::getText(
             this, win ? "A Windows machine over SSH" : "A machine over SSH",
-            win ? "Its SSH destination (user@host, or a name from your SSH config). Windows 10 and later have an "
-                  "OpenSSH server you can turn on; its commands run in PowerShell."
-                : "Its SSH destination (user@host, or a name from your SSH config). Your own ssh signs in: your "
-                  "keys and agent, and the host keys you already trust (connect once yourself to add one).",
+            win ? "Its SSH destination (user@host, user@host:port, or a name from your SSH config). Windows 10 "
+                  "and later have an OpenSSH server you can turn on; its commands run in PowerShell."
+                : "Its SSH destination (user@host, user@host:port, or a name from your SSH config). Your own ssh "
+                  "signs in: your keys and agent, or Sign in on its row for one that takes a password.",
             QLineEdit::Normal, QString(), &ok).trimmed();
-        static const QRegularExpression dest(QStringLiteral("^[A-Za-z0-9._@\\[\\]:%-]+$"));
+        static const QRegularExpression dest(QStringLiteral("^(ssh://)?[A-Za-z0-9._@\\[\\]:%-]+$"));
         if (!ok || host.isEmpty())
             return;
         if (host.startsWith('-') || !dest.match(host).hasMatch()) {
             popup::warning(this, "Machines", QStringLiteral("“%1” isn't an SSH destination.").arg(host));
             return;
         }
-        QJsonObject m{{"name", host.section('@', -1)}, {"transport", "ssh"}, {"host", host}};
+        const QString bare = host.startsWith(QLatin1String("ssh://")) ? host.mid(6) : host;
+        QJsonObject m{{"name", bare.section('@', -1)}, {"transport", "ssh"}, {"host", commands::sshDestination(bare)}};
         if (win)
             m["shell"] = "powershell";
         add(m);

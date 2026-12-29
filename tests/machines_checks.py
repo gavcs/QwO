@@ -48,6 +48,7 @@ mm.MACHINES_FILE.write_text(json.dumps([
     {"name": "gone", "transport": "ssh", "host": "down"},
     {"name": "new-box", "transport": "ssh", "host": "stranger"},
     {"name": "keyless", "transport": "ssh", "host": "me@locked"},
+    {"name": "porty", "transport": "ssh", "host": "me@build-box:2222"},
     {"name": "bad", "transport": "ssh", "host": "-oProxyCommand=touch /tmp/x"}]))
 
 # The app, standing in: answers each request as told, and keeps what it saw.
@@ -136,6 +137,13 @@ answers.append("allow")
 out = mm.read_file("keyless", "notes.txt")
 check("couldn't sign in over SSH" in out and "ssh-copy-id me@locked" in out and "Sign in on the machine's row" in out,
       "...and a refused sign-in (no key there) says so, with how to set one up")
+answers.append("allow")
+out = mm.run_command("porty", "echo on-a-port")
+call = [json.loads(x) for x in open(TMP / "ssh.jsonl")][-1]
+check("on-a-port" in out and call[call.index("--") + 1] == "ssh://me@build-box:2222" and
+      mm.destination("me@box") == "me@box" and mm.destination("fe80::1") == "fe80::1" and
+      mm.destination("[fe80::1]:2200") == "ssh://[fe80::1]:2200",
+      "a machine on another port (user@host:port) is reached there, as ssh://user@host:port")
 check("never by running ssh" in mm.mcp.instructions and "don't run ssh from this-mac" in (mm.run_command.__doc__ or ""),
       "the model is told to reach a machine by its name, not by ssh on this Mac")
 n2 = len(seen)

@@ -957,6 +957,11 @@ static void checkPluginHost() {
                   said.contains("Signed in: the chat can work on lab now"),
               "machines: Sign in (SSH rows only) opens Terminal on a script of yours alone, where only ssh asks, "
               "keeping the connection where the tools look");
+        check(commands::sshDestination("tester@127.0.0.1:2222") == "ssh://tester@127.0.0.1:2222" &&
+                  commands::sshDestination("root@lab") == "root@lab" && commands::sshDestination("fe80::1") == "fe80::1" &&
+                  commands::sshDestination("[fe80::1]:2200") == "ssh://[fe80::1]:2200" &&
+                  commands::sshSignInScript("box", "me@box:2222", ctl).contains("-T -- 'ssh://me@box:2222' exit"),
+              "machines: an address with a port (user@host:port) is given to ssh as ssh://user@host:port, Sign in too");
         qunsetenv("AI_CONSOLE_TERMINAL");
         qunsetenv("AI_CONSOLE_SSH_CONTROL_DIR");
     }
