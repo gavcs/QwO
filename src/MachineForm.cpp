@@ -85,6 +85,20 @@ bool askMachine(QWidget *parent, bool windows, MachineFormResult *out) {
             w->setEnabled(t.trimmed().isEmpty());
     });
 
+    // Opened again: as you left it, and why.
+    address->setText(out->typed.address);
+    user->setText(out->typed.user);
+    port->setValue(out->typed.port);
+    line->setText(out->typed.line);
+    key->setText(out->typed.key);
+    password->setText(out->password);
+    remember->setChecked(out->remember && !out->password.isEmpty());
+    auto *problem = new QLabel(out->problem);
+    problem->setObjectName("notice");          // (Style.h's notice box)
+    problem->setTextFormat(Qt::PlainText);
+    problem->setWordWrap(true);
+    problem->setVisible(!out->problem.isEmpty());
+
     auto *form = new QFormLayout;
     form->addRow("Address:", address);
     form->addRow("User:", user);
@@ -126,7 +140,7 @@ bool askMachine(QWidget *parent, bool windows, MachineFormResult *out) {
                 return;
             }
             dest = machineDestination(u, a, port->value());
-            shown = a;
+            shown = port->value() == 22 ? a : QStringLiteral("%1:%2").arg(a).arg(port->value());
         }
         QString k = key->text().trimmed();
         if (k.startsWith(QLatin1String("~/")))
@@ -142,12 +156,16 @@ bool askMachine(QWidget *parent, bool windows, MachineFormResult *out) {
             out->machine["shell"] = "powershell";
         out->password = password->text();
         out->remember = remember->isChecked() && !out->password.isEmpty();
+        out->typed = {address->text().trimmed(), user->text().trimmed(), line->text().trimmed(), key->text().trimmed(),
+                      port->value()};
+        out->problem.clear();
         password->clear();
         dlg.accept();
     });
 
     auto *v = new QVBoxLayout(&dlg);
     v->addWidget(intro);
+    v->addWidget(problem);
     v->addLayout(form);
     v->addWidget(buttons);
     dlg.resize(560, dlg.sizeHint().height());

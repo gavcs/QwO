@@ -12,9 +12,17 @@ struct MachineFormResult {
     QJsonObject machine;      // {"name", "transport": "ssh", "host", "key"?, "shell"?}, for machines.json
     QString password;         // "" = none typed; held only until the sign-in has it
     bool remember = false;    // keep the password in the Keychain (once a sign-in with it worked)
+    // What the form had, to open it again as it was (with `password` and `remember`), and what went
+    // wrong last time, shown at its top.
+    struct Typed {
+        QString address, user, line, key;
+        int port = 22;
+    } typed;
+    QString problem;
 };
 
-// Shows the form; false if you cancelled.
+// Shows the form, filled from *out if it was shown before; false if you cancelled. The machine's
+// name is its address, with a port other than 22 (box:2222).
 bool askMachine(QWidget *parent, bool windows, MachineFormResult *out);
 
 // The destination the form's parts make: user@address:port, as ssh takes it (ssh://… with a port).

@@ -1040,18 +1040,72 @@ static void checkPluginHost() {
             d->findChild<QPushButton *>("machineAdd")->click();
         });
         const bool added = askMachine(&chat, false, &r);
-        check(added && r.machine["host"] == "ssh://tester@newkey.test:2222" && r.machine["name"] == "newkey.test" &&
+        check(added && r.machine["host"] == "ssh://tester@newkey.test:2222" && r.machine["name"] == "newkey.test:2222" &&
                   r.machine["key"] == QFileInfo(base + "/hk").absoluteFilePath() && r.password == "right-one" &&
-                  r.remember && !QJsonDocument(r.machine).toJson().contains("right-one"),
-              "machines: the SSH form makes user@address:port (as ssh://…), a key file's path, and holds the password "
-              "apart (not in the machine)");
-        chat.setMachines(QJsonArray{r.machine});
-        QString asked, done;
-        answerNext("Trust it and sign in", &asked);
-        chat.passwordSignIn("newkey.test", r.password, true);
-        waitFor([&] { return !asked.isEmpty(); }, 10000);
-        answerNext("OK", &done);
-        waitFor([&] { return !done.isEmpty(); }, 15000);
+                  r.remember && !QJsonDocument(r.machine).toJson().contains("right-one") &&
+                  r.typed.address == "newkey.test" && r.typed.port == 2222,
+              "machines: the SSH form makes user@address:port (as ssh://…), named with its port, a key file's path, "
+              "and holds the password apart (not in the machine)");
+
+        // From the menu: steps, each done to the first dialog it fits.
+        struct Step {
+            std::function<bool(QWidget *)> fits;
+            std::function<void(QWidget *)> act;
+        };
+        QList<Step> steps;
+        int at = 0;
+        auto *driver = new QTimer;
+        QObject::connect(driver, &QTimer::timeout, [&] {
+            QWidget *d = dialogNow();
+            if (d && at < steps.size() && d->isVisible() && steps[at].fits(d)) {
+                const int i = at++;
+                steps[i].act(d);
+            }
+        });
+        driver->start(50);
+        const auto isForm = [](bool again) {
+            return [again](QWidget *d) {
+                QLabel *problem = d->findChild<QLabel *>("notice");
+                return d->findChild<QLineEdit *>("machineAddress") && problem && problem->isVisibleTo(d) == again;
+            };
+        };
+        const auto says = [](const QString &text) {
+            return [text](QWidget *d) { return dialogText(d).contains(text); };
+        };
+        QString asked, problem, done, have;
+        QStringList kept;
+        steps << Step{isForm(false), [&](QWidget *d) {
+                     d->findChild<QLineEdit *>("machineAddress")->setText("newkey.test");
+                     d->findChild<QLineEdit *>("machineUser")->setText("tester");
+                     d->findChild<QSpinBox *>("machinePort")->setValue(2222);
+                     d->findChild<QLineEdit *>("machineKey")->setText(base + "/hk");
+                     d->findChild<QLineEdit *>("machinePassword")->setText("wrong-one");
+                     d->findChild<QCheckBox *>("machineRemember")->setChecked(true);
+                     d->findChild<QPushButton *>("machineAdd")->click();
+                 }}
+              << Step{says("hasn't connected to"), [&](QWidget *d) {
+                     asked = dialogText(d);
+                     clickButton(d, "Trust it and sign in");
+                 }}
+              << Step{isForm(true), [&](QWidget *d) {
+                     problem = d->findChild<QLabel *>("notice")->text();
+                     kept = {d->findChild<QLineEdit *>("machineAddress")->text(),
+                             d->findChild<QLineEdit *>("machineUser")->text(),
+                             QString::number(d->findChild<QSpinBox *>("machinePort")->value()),
+                             d->findChild<QLineEdit *>("machineKey")->text(),
+                             d->findChild<QCheckBox *>("machineRemember")->isChecked() ? "remember" : "no"};
+                     kept << QString::number(commands::chatMachines(messages).size());
+                     auto *pw = d->findChild<QLineEdit *>("machinePassword");
+                     pw->setText("right-one");
+                     d->findChild<QPushButton *>("machineAdd")->click();
+                 }}
+              << Step{says("Signed in"), [&](QWidget *d) {
+                     done = dialogText(d);
+                     clickButton(d, "OK");
+                 }};
+        chat.setMachines(QJsonArray());
+        chat.addMachineFromForm(false);
+        waitFor([&] { return at == steps.size(); }, 20000);
         QFile kh(base + "/known_hosts");
         kh.open(QIODevice::ReadOnly);
         const QJsonArray saved = commands::chatMachines(messages);
@@ -1059,26 +1113,63 @@ static void checkPluginHost() {
         mjson.open(QIODevice::ReadOnly);
         const QByteArray mtext = mjson.readAll();
         const QStringList left = QDir(base + "/ctl").entryList(QDir::Files | QDir::System | QDir::NoDotAndDotDot);
-        check(asked.contains("hasn't connected to newkey.test before") && asked.contains(fingerprint) &&
-                  QString::fromUtf8(kh.readAll()).contains("[newkey.test]:2222 " + hostKey) &&
-                  done.startsWith("Signed in to newkey.test") && done.contains("Keychain"),
-              "...a host key this Mac hasn't met is shown with its fingerprint, trusted only when you say so; then "
-              "signed in with the password");
-        check(secrets::has("ssh://tester@newkey.test:2222") && saved.first()["keychain"].toBool() &&
-                  !mtext.contains("right-one") && left.isEmpty(),
-              "...remembered (asked for) once it worked: in the store, the machine only marked so; the password "
-              "nowhere in QwO's files, and nothing left in the connection folder");
+        check(asked.contains("hasn't connected to newkey.test-2222 (tester@newkey.test:2222) before") &&
+                  asked.contains(fingerprint) &&
+                  QString::fromUtf8(kh.readAll()).contains("[newkey.test]:2222 " + hostKey),
+              "...a host key this Mac hasn't met is shown with its fingerprint, named with its address, and trusted "
+              "only when you say so");
+        check(problem.startsWith("Not added yet.") && problem.contains("isn't right") &&
+                  kept == QStringList{"newkey.test", "tester", "2222", base + "/hk", "remember", "0"},
+              "...a sign-in that fails adds nothing: the form opens again as you left it, saying why");
+        check(done.startsWith("Signed in to newkey.test-2222 (tester@newkey.test:2222)") && done.contains("Keychain") &&
+                  saved.size() == 1 && saved.first()["name"] == "newkey.test-2222" &&
+                  saved.first()["keychain"].toBool() && secrets::has("ssh://tester@newkey.test:2222"),
+              "...once it works, the machine is added (its name with its port), and the password remembered as asked");
+        check(!mtext.contains("right-one") && !mtext.contains("wrong-one") && left.isEmpty(),
+              "...the password nowhere in QwO's files, and nothing left in the connection folder");
+        steps.clear();
+        at = 0;
+        steps << Step{isForm(false), [&](QWidget *d) {
+                     d->findChild<QLineEdit *>("machineLine")->setText("tester@newkey.test:2222");
+                     d->findChild<QPushButton *>("machineAdd")->click();
+                 }}
+              << Step{says("already"), [&](QWidget *d) {
+                     have = dialogText(d);
+                     clickButton(d, "OK");
+                 }};
+        chat.addMachineFromForm(false);
+        waitFor([&] { return at == steps.size(); }, 10000);
+        check(have.contains("This chat has newkey.test-2222 (tester@newkey.test:2222) already") &&
+                  commands::chatMachines(messages).size() == 1,
+              "...the same machine again isn't added twice");
         QString refused;
         answerNext("OK", &refused);
-        chat.passwordSignIn("newkey.test", "wrong-one", false);
+        chat.passwordSignIn("newkey.test-2222", "wrong-one", false);
         waitFor([&] { return !refused.isEmpty(); }, 15000);
-        check(refused.contains("isn't right"), "...a wrong password: not signed in, said so");
+        check(refused.contains("isn't right") && refused.startsWith("newkey.test-2222 (tester@newkey.test:2222)"),
+              "...a wrong password: not signed in, said so");
         QList<QToolButton *> removes = chat.findChildren<QToolButton *>("removeMachine");
         removes.removeIf([](QToolButton *b) { return b->isHidden(); });
         if (removes.size() == 1)
             removes.first()->click();
         check(!secrets::has("ssh://tester@newkey.test:2222") && commands::chatMachines(messages).isEmpty(),
               "...and taking the machine out of the chat takes its password out of the store");
+        // Another user on a machine the chat has: named with the user first.
+        chat.setMachines(QJsonArray{QJsonObject{{"name", "box"}, {"transport", "ssh"}, {"host", "me@box"}}});
+        steps.clear();
+        at = 0;
+        steps << Step{isForm(false), [&](QWidget *d) {
+                     d->findChild<QLineEdit *>("machineAddress")->setText("box");
+                     d->findChild<QLineEdit *>("machineUser")->setText("root");
+                     d->findChild<QPushButton *>("machineAdd")->click();
+                 }};
+        chat.addMachineFromForm(false);
+        waitFor([&] { return at == steps.size(); }, 10000);
+        const QJsonArray two = commands::chatMachines(messages);
+        check(two.size() == 2 && two.at(1)["name"] == "root-box" && two.at(1)["host"] == "root@box",
+              "...another user on a machine the chat has is named with the user first (root-box), not box-2");
+        driver->stop();
+        driver->deleteLater();
         for (const char *v : {"AI_CONSOLE_SSH", "AI_CONSOLE_SSH_KEYSCAN", "AI_CONSOLE_SSH_CONTROL_DIR",
                               "AI_CONSOLE_SECRETS_DIR", "AI_CONSOLE_KNOWN_HOSTS", "FAKE_PASSWORD"})
             qunsetenv(v);

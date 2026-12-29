@@ -1,6 +1,7 @@
 #pragma once
 #include <QJsonValue>
 #include <QByteArray>
+#include <functional>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
@@ -13,6 +14,7 @@
 #include <QWidget>
 #include "Commands.h"
 #include "LaunchConfig.h"
+#include "MachineForm.h"
 
 class DisplayView;
 class QButtonGroup;
@@ -124,6 +126,9 @@ public:
     // Sign in to one of them with a password you typed (machines::signInWithPassword), checking a new host
     // key with you first; remembered in the Keychain, if you asked, once it worked.
     void passwordSignIn(const QString &name, QString password, bool remember, bool retried = false);
+    // Machines → Another machine over SSH… (MachineForm.h): with a password, added only once a sign-in
+    // with it worked; else the form opens again as you left it, saying why.
+    void addMachineFromForm(bool windows);
 
 signals:
     void backRequested();
@@ -215,6 +220,11 @@ private:
     // work on, each action asked. You add them here (machines.json in the chat's folder).
     void drawMachines();
     void addMachineMenu();
+    void addMachineFromForm(bool windows, MachineFormResult r);
+    QString freeMachineName(const QJsonObject &m) const;   // from its address, unique in the chat
+    QString addMachine(QJsonObject m);        // named so; returns the name
+    void signInTo(QJsonObject m, QString password, bool remember, bool retried,
+                  std::function<void(bool ok, const QJsonObject &m, const QString &why)> done);
     void signInMachine(const QString &name, const QString &host);   // in Terminal: you type the password into ssh
     void noteBlockedServers();                // a server whose tool change is waiting: tell the model, and when it's back
     bool usesApprovals() const { return m_config.runCode || !machines().isEmpty(); }

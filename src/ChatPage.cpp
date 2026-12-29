@@ -4052,6 +4052,8 @@ void ChatPage::noteBlockedServers() {
 
 // ---- machines -------------------------------------------------------------------------------
 
+static QString machineLabel(const QJsonObject &m);   // (below)
+
 QJsonArray ChatPage::machines() const {
     return m_messagesPath.isEmpty() ? QJsonArray() : commands::chatMachines(m_messagesPath);
 }
@@ -4151,9 +4153,10 @@ void ChatPage::drawMachines() {
             withPassword->setToolTip("You type it here; it goes to ssh once and isn't kept (unless you ask for the Keychain)");
             const QString host = m.value("host").toString();
             connect(inTerminal, &QAction::triggered, this, [this, name, host] { signInMachine(name, host); });
-            connect(withPassword, &QAction::triggered, this, [this, name] {
+            const QString label = machineLabel(m);
+            connect(withPassword, &QAction::triggered, this, [this, name, label] {
                 bool ok = false;
-                const QString pw = QInputDialog::getText(this, "Sign in", QStringLiteral("The password for %1:").arg(name),
+                const QString pw = QInputDialog::getText(this, "Sign in", QStringLiteral("The password for %1:").arg(label),
                                                          QLineEdit::Password, QString(), &ok);
                 if (ok && !pw.isEmpty())
                     passwordSignIn(name, pw, false);
@@ -4214,92 +4217,190 @@ void ChatPage::signInMachine(const QString &name, const QString &host) {
         popup::warning(this, "Sign in", "Couldn't open Terminal.");
 }
 
+// A machine's name, and its address when that says more: "box-2222 (me@box:2222)".
+static QString machineLabel(const QJsonObject &m) {
+    const QString name = m.value("name").toString();
+    QString host = m.value("host").toString();
+    if (host.startsWith(QLatin1String("ssh://")))
+        host = host.mid(6);
+    return host.isEmpty() || host == name ? name : QStringLiteral("%1 (%2)").arg(name, host);
+}
+
+// The name the model uses for a machine: from the one it came with (its address), unique in the chat;
+// when that's taken, with its user first (root-box), then numbered.
+QString ChatPage::freeMachineName(const QJsonObject &m) const {
+    QStringList names;
+    for (const QJsonValue &x : machines())
+        names << x.toObject().value("name").toString();
+    const auto tidy = [](QString s) {
+        s = s.toLower();
+        s.replace(QRegularExpression(QStringLiteral("[^a-z0-9.-]+")), QStringLiteral("-"));
+        while (s.startsWith('-'))
+            s.remove(0, 1);
+        while (s.endsWith('-'))
+            s.chop(1);
+        return s.left(40);
+    };
+    QString base = tidy(m.value("name").toString());
+    if (base.isEmpty())
+        base = QStringLiteral("machine");
+    if (!names.contains(base)) {
+        return base;
+    }
+    QString host = m.value("host").toString();
+    if (host.startsWith(QLatin1String("ssh://")))
+        host = host.mid(6);
+    if (host.contains('@')) {
+        const QString withUser = tidy(host.section('@', 0, 0) + '-' + base);
+        if (!withUser.isEmpty() && !names.contains(withUser))
+            return withUser;
+    }
+    QString name = base;
+    for (int n = 2; names.contains(name); ++n)
+        name = QStringLiteral("%1-%2").arg(base).arg(n);
+    return name;
+}
+
+QString ChatPage::addMachine(QJsonObject m) {
+    const QString name = freeMachineName(m);
+    m["name"] = name;
+    QJsonArray list = machines();
+    list.append(m);
+    setMachines(list);
+    return name;
+}
+
 // Signs in to one of the chat's machines with a password you typed (machines::signInWithPassword):
 // the connection the machines tools then use. A host key this Mac hasn't met is shown for you to
 // check first. Remembered in the Keychain, if you asked, only once the sign-in worked.
 void ChatPage::passwordSignIn(const QString &name, QString password, bool remember, bool retried) {
-    QJsonObject m;
     for (const QJsonValue &x : machines())
-        if (x.toObject().value("name").toString() == name)
-            m = x.toObject();
-    if (m.isEmpty())
-        return;
+        if (x.toObject().value("name").toString() == name) {
+            signInTo(x.toObject(), password, remember, retried, {});
+            return;
+        }
+}
+
+// `m` is in the chat, or (with `done`) one the form is about to add: `done` hears how it went (ok,
+// the machine as signed in, or why not; why "" = you didn't trust its host key) instead of a popup
+// saying why not.
+void ChatPage::signInTo(QJsonObject m, QString password, bool remember, bool retried,
+                        std::function<void(bool, const QJsonObject &, const QString &)> done) {
+    const QString name = m.value("name").toString();
+    const QString label = machineLabel(m);
     const QString dest = commands::sshDestination(m.value("host").toString());
     QPointer<ChatPage> self(this);
+    const auto failed = [self, done, m](const QString &why) {
+        if (done)
+            done(false, m, why);
+        else if (self && !why.isEmpty())
+            popup::warning(self, "Not signed in", why);
+    };
     machines::signInWithPassword(this, dest, m.value("key").toString(), password,
-                                 [self, name, dest, password, remember, retried](const machines::SignInResult &r) {
+                                 [self, m, name, label, dest, password, remember, retried, done, failed](
+                                     const machines::SignInResult &r) mutable {
         if (!self)
             return;
         if (r.ok) {
             QString note = QStringLiteral("Signed in to %1. The chat can work on it now; the connection stays open "
-                                          "for 4 hours after it was last used.").arg(name);
+                                          "for 4 hours after it was last used.").arg(label);
             if (remember) {
                 QString why;
                 if (secrets::save(dest, password, &why)) {
+                    m["keychain"] = true;
                     QJsonArray list = self->machines();
+                    bool changed = false;
                     for (int i = 0; i < list.size(); ++i)
-                        if (list.at(i).toObject().value("name").toString() == name) {
+                        if (list.at(i).toObject().value("name").toString() == name &&
+                            list.at(i).toObject().value("host") == m.value("host")) {
                             QJsonObject o = list.at(i).toObject();
                             o["keychain"] = true;
                             list[i] = o;
+                            changed = true;
                         }
-                    self->setMachines(list);
+                    if (changed)
+                        self->setMachines(list);
                     note += " Its password is in your Keychain, for when it signs in again.";
                 } else {
                     note += QStringLiteral(" Its password couldn't be put in the Keychain (%1).").arg(why);
                 }
             }
+            if (done)
+                done(true, m, QString());
             popup::information(self, "Signed in", note);
             return;
         }
         if (r.unknownHostKey && !retried) {
             const machines::HostKeys keys = machines::hostKeys(dest);
             if (keys.lines.isEmpty()) {
-                popup::warning(self, "Not signed in",
-                               QStringLiteral("This Mac doesn't know %1's host key, and couldn't read it (%2). Use "
-                                              "Sign in → In Terminal to check it there.").arg(name, keys.why));
+                failed(QStringLiteral("This Mac doesn't know %1's host key, and couldn't read it (%2). Use Sign in → "
+                                      "In Terminal to check it there.").arg(label, keys.why));
                 return;
             }
             const int answer = popup::choose(
                 self, QStringLiteral("A machine this Mac hasn't met"),
                 QStringLiteral("This Mac hasn't connected to %1 before. Its host key:\n\n%2\n\nIf that's the key you "
                                "expect (from the machine itself, or whoever runs it), trust it and sign in. If it "
-                               "isn't, someone may be in between: don't.").arg(name, keys.fingerprints.join('\n')),
+                               "isn't, someone may be in between: don't.").arg(label, keys.fingerprints.join('\n')),
                 {"Trust it and sign in", "Cancel"}, popup::Choice{1, 1});
-            if (answer != 0)
-                return;
-            QString why;
-            if (!machines::trust(keys, &why)) {
-                popup::warning(self, "Not signed in", QStringLiteral("Couldn't add its key to known_hosts: %1").arg(why));
+            if (answer != 0) {
+                failed(QString());
                 return;
             }
-            self->passwordSignIn(name, password, remember, true);
+            QString why;
+            if (!machines::trust(keys, &why)) {
+                failed(QStringLiteral("Couldn't add %1's key to known_hosts: %2").arg(label, why));
+                return;
+            }
+            self->signInTo(m, password, remember, true, done);
             return;
         }
-        popup::warning(self, "Not signed in", QStringLiteral("%1: %2").arg(name, r.why));
+        failed(QStringLiteral("%1: %2").arg(label, r.why));
+    });
+}
+
+// The SSH form; with a password, the machine is added only once a sign-in with it worked: else the
+// form opens again as you left it, saying why.
+void ChatPage::addMachineFromForm(bool windows) { addMachineFromForm(windows, MachineFormResult()); }
+
+void ChatPage::addMachineFromForm(bool windows, MachineFormResult r) {
+    if (!askMachine(this, windows, &r))
+        return;
+    const QString dest = commands::sshDestination(r.machine.value("host").toString());
+    for (const QJsonValue &x : machines())
+        if (commands::sshDestination(x.toObject().value("host").toString()) == dest) {
+            popup::information(this, "Machines", QStringLiteral("This chat has %1 already: use its Sign in.")
+                                                     .arg(machineLabel(x.toObject())));
+            return;
+        }
+    r.machine["name"] = freeMachineName(r.machine);
+    if (r.password.isEmpty()) {
+        addMachine(r.machine);
+        return;
+    }
+    QPointer<ChatPage> self(this);
+    signInTo(r.machine, r.password, r.remember, false,
+             [self, windows, r](bool ok, const QJsonObject &m, const QString &why) mutable {
+        if (!self)
+            return;
+        if (ok) {
+            self->addMachine(m);
+            return;
+        }
+        if (why.isEmpty())
+            return;                                  // (you didn't trust its host key)
+        r.problem = QStringLiteral("Not added yet. %1").arg(why);
+        QTimer::singleShot(0, self, [self, windows, r] {
+            if (self)
+                self->addMachineFromForm(windows, r);
+        });
     });
 }
 
 void ChatPage::addMachineMenu() {
     QMenu menu(this);
     const QJsonArray have = machines();
-    QStringList names;
-    for (const QJsonValue &x : have)
-        names << x.toObject().value("name").toString();
-    const auto add = [this, have, names](QJsonObject m) -> QString {
-        // A name the model uses for it: from its host, unique in the chat.
-        QString base = m.value("name").toString().toLower();
-        base.replace(QRegularExpression(QStringLiteral("[^a-z0-9.-]+")), QStringLiteral("-"));
-        base = base.isEmpty() ? QStringLiteral("machine") : base.left(40);
-        QString name = base;
-        for (int n = 2; names.contains(name); ++n)
-            name = QStringLiteral("%1-%2").arg(base).arg(n);
-        m["name"] = name;
-        QJsonArray list = have;
-        list.append(m);
-        setMachines(list);
-        return name;
-    };
+    const auto add = [this](const QJsonObject &m) { addMachine(m); };
     QAction *mac = menu.addAction("This Mac (as you)");
     mac->setEnabled(std::none_of(have.begin(), have.end(), [](const QJsonValue &x) {
         return x.toObject().value("transport").toString() == QLatin1String("local");
@@ -4312,15 +4413,7 @@ void ChatPage::addMachineMenu() {
             connect(sub->addAction(host), &QAction::triggered, this,
                     [add, host] { add({{"name", host}, {"transport", "ssh"}, {"host", host}}); });
     }
-    const auto ask = [this, add](bool win) {
-        MachineFormResult r;
-        if (!askMachine(this, win, &r))
-            return;
-        const QString name = add(r.machine);
-        if (!r.password.isEmpty())
-            passwordSignIn(name, r.password, r.remember);
-    };
-    connect(menu.addAction("Another machine over SSH…"), &QAction::triggered, this, [ask] { ask(false); });
-    connect(menu.addAction("A Windows machine over SSH…"), &QAction::triggered, this, [ask] { ask(true); });
+    connect(menu.addAction("Another machine over SSH…"), &QAction::triggered, this, [this] { addMachineFromForm(false); });
+    connect(menu.addAction("A Windows machine over SSH…"), &QAction::triggered, this, [this] { addMachineFromForm(true); });
     menu.exec(m_addMachine->mapToGlobal(QPoint(0, m_addMachine->height())));
 }
