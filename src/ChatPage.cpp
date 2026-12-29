@@ -883,8 +883,10 @@ void ChatPage::begin(const LaunchConfig &config, const Command &agentCommand, co
     stopAgent();
     m_config = config;
     m_queuedSends.clear();                    // a plugin's message or note was for the chat before
-    if (messagesPath != m_messagesPath)       // (the same chat starting again keeps them: a machine added, say)
+    if (messagesPath != m_messagesPath) {     // (the same chat starting again keeps them: a machine added, say)
         m_pendingNotes.clear();
+        m_toldBlocked.clear();
+    }
     m_turnActive = false;
     m_configuring = false;
     syncControls();
@@ -969,6 +971,7 @@ void ChatPage::sendMessage(const QString &text, bool withAttachments) {
     QJsonObject msg{{"type", "user"}, {"content", text}};
     if (withAttachments && !m_pendingAttachments.isEmpty())
         msg["attachments"] = m_pendingAttachments;
+    noteBlockedServers();
     if (!m_pendingNotes.isEmpty()) {          // the app's own, for the model only (see history.py)
         msg["notes"] = QJsonArray::fromStringList(m_pendingNotes);
         m_pendingNotes.clear();
@@ -4024,6 +4027,24 @@ void ChatPage::setUpVm(bool fromKata) {
     m_vmFromKata->hide();
     m_setUpVm->hide();
     m_vmSetup->start(helper, args);
+}
+
+// A server of this chat whose tools changed is blocked (MCP tool pinning): the model only sees its
+// tools vanish. Say why with your next message, and say so again when it's back.
+void ChatPage::noteBlockedServers() {
+    QSet<QString> blocked;
+    for (const ToolChoice &t : m_config.tools)
+        if (pins::pinOf(t.name).changed)
+            blocked.insert(t.name);
+    for (const QString &name : blocked - m_toldBlocked)
+        m_pendingNotes << QStringLiteral(
+            "The MCP server \"%1\" is blocked: its tools changed since the user approved them, so QwO gives you none "
+            "of them until the user approves the change (in QwO's popup, or the server's Edit dialog on the start "
+            "page). If its tools are needed, tell the user that, rather than working around it.").arg(name);
+    for (const QString &name : m_toldBlocked - blocked)
+        m_pendingNotes << QStringLiteral("The MCP server \"%1\" isn't blocked any more: its tools are available "
+                                         "again, as the user approved them.").arg(name);
+    m_toldBlocked = blocked;
 }
 
 // ---- machines -------------------------------------------------------------------------------

@@ -666,6 +666,7 @@ static void checkPluginHost() {
     c.provider = "local";
     c.model = "test-model";
     c.runCode = true;
+    c.tools = {{"labtools", "local"}};          // (a server of yours: told when it's blocked, below)
     const SessionRecord rec = history::create(true, c, "plugin chat");
     const QString messages = history::messagesPath(rec);
     write(messages, QJsonDocument(QJsonObject{{"version", 1}, {"messages", QJsonArray{
@@ -862,6 +863,55 @@ static void checkPluginHost() {
               return false;
           }, 10000),
           "machines: changing the chat's machines tells the model, with the next message (each by name and how)");
+    waitFor([&] { return !chat.isBusy(); }, 10000);
+    {
+        // A server of the chat whose tools changed is blocked: the model is told why, once, and when it's back.
+        QString why;
+        pins::updatePins([](QJsonObject &servers) {
+            servers["labtools"] = QJsonObject{{"identity", "id-labtools"}, {"pinned", "2026-12-28T00:00:00Z"},
+                                              {"tools", QJsonObject{{"scan", QJsonObject{}}}}};
+        }, &why);
+        QDir().mkpath(pins::pendingDir());
+        const QString waiting = pins::pendingDir() + "/labtools.json";
+        {
+            QFile f(waiting);
+            f.open(QIODevice::WriteOnly);
+            f.write(R"({"server": "labtools", "declined": true, "digest": "d", "tools": {}})");
+        }
+        auto notesFor = [&](const QString &content) {
+            QStringList out;
+            for (const QJsonObject &m : readLines(agentLog))
+                if (m["type"] == "user" && m["content"] == content)
+                    for (const QJsonValue &n : m["notes"].toArray())
+                        out << n.toString();
+            return out;
+        };
+        auto said = [](const QStringList &notes, const QString &what) {
+            return std::any_of(notes.begin(), notes.end(), [&](const QString &n) { return n.contains(what); });
+        };
+        type(&chat, "use labtools");
+        waitFor([&] { return !notesFor("use labtools").isEmpty(); }, 10000);
+        const QStringList first = notesFor("use labtools");
+        waitFor([&] { return !chat.isBusy(); }, 10000);
+        type(&chat, "and again");
+        waitFor([&] {
+            const QList<QJsonObject> lines = readLines(agentLog);
+            return std::any_of(lines.begin(), lines.end(), [](const QJsonObject &m) { return m["content"] == "and again"; });
+        }, 10000);
+        const QStringList second = notesFor("and again");
+        waitFor([&] { return !chat.isBusy(); }, 10000);
+        QFile::remove(waiting);
+        type(&chat, "is it back?");
+        waitFor([&] { return !notesFor("is it back?").isEmpty(); }, 10000);
+        const QStringList back = notesFor("is it back?");
+        waitFor([&] { return !chat.isBusy(); }, 10000);
+        check(said(first, "The MCP server \"labtools\" is blocked: its tools changed since the user approved them") &&
+                  said(first, "tell the user") && !said(second, "labtools") &&
+                  said(back, "The MCP server \"labtools\" isn't blocked any more"),
+              "pinning: a chat's server that's blocked is said to the model with the next message (once), and so is "
+              "its coming back");
+        pins::forget("labtools");
+    }
     waitFor([&] { return !chat.isBusy(); }, 10000);
     {
         // Sign in (a machine that takes a password): Terminal gets a script in which only ssh asks.

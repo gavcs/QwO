@@ -213,6 +213,7 @@ private:
     void drawMachines();
     void addMachineMenu();
     void signInMachine(const QString &name, const QString &host);   // in Terminal: you type the password into ssh
+    void noteBlockedServers();                // a server whose tool change is waiting: tell the model, and when it's back
     bool usesApprovals() const { return m_config.runCode || !machines().isEmpty(); }
     void probeDocker(bool now = false);       // is Docker running? (at most every 15 s unless `now`)
     void setUpVm(bool fromKata);              // fetch Apple containers' kernel (vm_kernel.json)
@@ -316,6 +317,7 @@ private:
     QComboBox      *m_system       = nullptr; // the chat's Linux system: the model chooses, or one you set
     QLabel         *m_systemLabel  = nullptr;
     QStringList     m_pendingNotes;           // for the model, with your next message (the box was reset)
+    QSet<QString>   m_toldBlocked;            // the chat's servers the model was told are blocked
 
     // plugins (src/ChatPagePlugins.cpp)
     void buildPluginsPage(QStackedWidget *pages, QHBoxLayout *tabRow);
