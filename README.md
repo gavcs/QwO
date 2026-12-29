@@ -353,6 +353,11 @@ or address) is pinned afresh. Its settings, keys included, reach the proxy in a
 file only you can read, never on a command line. QwO's own servers (the code
 runner, workers, the files server) aren't pinned: they change only with QwO.
 Only tools go through the proxy for now, not a server's resources or prompts.
+A server's pin shows in its **Edit** dialog (**Tools pinned:** how many, since
+when, ⚠ if a change is blocked) and in its row's tooltip on the start page;
+**Forget pin** pins it afresh, without asking, the next time it's used. While
+one of a chat's servers is blocked, its model is told so with your next
+message (to tell you, not to work around it), and again when it's back.
 Nothing else starts servers: Claude Code runs with only the session's servers
 (`--strict-mcp-config`, in an empty folder), Codex without your own config
 (`--ignore-user-config`), so a repository's own `mcp.json` is never used.
@@ -427,7 +432,7 @@ Reverse engineering plugin (below) is a complete example.
 | `files` | A small read-only files server that ships with this project (`python/mcp_files.py`): list, read and search under your home folder. |
 Plugins add presets of their own, offered while the plugin is on (**Settings →
 Plugins**) and marked with its name. The **Reverse engineering** plugin (its
-own repository, `aiconsole-reverse-engineering`) has two:
+own repository, [gavcs/QwO-Reverse-Engineering](https://github.com/gavcs/QwO-Reverse-Engineering)) has two:
 [bethington/ghidra-mcp](https://github.com/bethington/ghidra-mcp) 7.x, with a
 local and a remote location, and [HexStrike AI](https://github.com/0x4m4/hexstrike-ai)
 on another machine over ssh (security testing tools: only point them at systems
@@ -613,15 +618,18 @@ this Mac, and others over SSH (a Windows one too, over its own OpenSSH
 server, in PowerShell). You add them on the Chat tab (**Machines → Add a
 machine…**: This Mac, a host from your SSH config, or another one, given as
 its address, user and port, or in one line, with a key file if you like); the
-model can't add one. Its tools (`run_command`, `read_file`, `write_file`,
+model can't add one. It's named for the model by its address, with a port other
+than 22 (`box-2222`), and the user first if the chat has that address already
+(`root-box`). Its tools (`run_command`, `read_file`, `write_file`,
 `list_processes`, `stop_process`, `copy_file`) run on the machine itself, as
 your account there, and every action asks first, on a card marked **⚠ On
 <machine>**: Allow once, **Always on this machine** (that machine only), or
 Deny. Allow all and danger mode never cover a machine. SSH is your own `ssh`:
 your keys, agent and `~/.ssh/config` sign in (QwO never reads a key), with no
 password prompt and only host keys you already trust, one connection per machine
-kept for 10 minutes. For a machine that takes a password, type it in the form,
-or click **Sign in** on its row (**In Terminal…**, where `ssh` itself asks, or
+kept for 10 minutes. For a machine that takes a password, type it in the form
+(the machine is added only once a sign-in with it worked; else the form opens
+again as you left it, saying why), or click **Sign in** on its row (**In Terminal…**, where `ssh` itself asks, or
 **With a password…**). A password you type in QwO goes to `ssh` once, through
 a socket only you can open, and isn't kept; tick **Remember it in the
 Keychain** to have it kept there (never in QwO's files), once a sign-in with it
@@ -1183,10 +1191,19 @@ its code is.
 
 - **Browse plugins…** lists what QwO's plugin index (and any others you add
   with **Indexes…**) has, with Install and Update: the download's SHA-256 is
-  checked against the index before its install page. Once a day it can check
-  for newer versions of the plugins you installed (a box to untick); a newer
-  one is said in the list (⬆) and in the status bar. Nothing installs by
-  itself. To list a plugin, see [index/README.md](index/README.md).
+  checked against the index before its install page. Every 6 hours it can
+  check for newer versions of the plugins you installed (a box to untick); a
+  newer one is said in the list (⬆) and in the status bar. Nothing installs by
+  itself, and a version the index withdraws is never offered. QwO's index lists
+  the **Reverse engineering** and **Notebook** plugins (writeups, with images,
+  videos and code: [gavcs/QwO-Notebook](https://github.com/gavcs/QwO-Notebook)).
+  To list a plugin, see [index/README.md](index/README.md).
+- **Signed plugins.** An index can list the key a plugin's releases are
+  signed with (an SSH signature): a download whose signature doesn't match
+  isn't installed. QwO remembers which key signed each plugin you have, and
+  refuses a later version signed with another one (if its author really
+  changed keys, remove the plugin and install it again). How to sign a
+  release: [index/SIGNING.md](index/SIGNING.md).
 - **Install from archive…** takes a plugin's release archive (`.zip`,
   `.tar.gz` or `.tar.xz`). Before anything is installed, its page shows what it
   adds, what it asks for, its warnings, whether it has a program of its own,
@@ -1259,7 +1276,7 @@ probes.
 | `presets/*.json` | Ready-made server entries offered in the Add dialog. |
 | `include/Settings.h` | The settings and the provider presets. |
 | `include/Plugins.h`, `src/PluginsPanel.cpp` | Plugins: reading manifests, installing, pinning, updating and removing them, and Settings → Plugins. |
-| `include/PluginIndex.h`, `src/PluginIndex.cpp`, `src/PluginBrowser.cpp`, `index/plugins.json` | Plugin indexes: reading them, downloading with the SHA-256 and signature checked (`index/sign.sh` signs a release), withdrawn versions, Browse plugins…, the daily check for updates; QwO's own index. |
+| `include/PluginIndex.h`, `src/PluginIndex.cpp`, `src/PluginBrowser.cpp`, `index/plugins.json` | Plugin indexes: reading them, downloading with the SHA-256 and signature checked (`index/sign.sh` signs a release), the signer each plugin was installed with, withdrawn versions, Browse plugins…, the check for updates every 6 hours; QwO's own index. `index/release-plugin.py` signs a release and writes its entry ([SIGNING.md](index/SIGNING.md)). |
 | `include/PluginHost.h`, `src/PluginHost.cpp` | Plugins' programs: starting and stopping them, the protocol (docs/plugin-protocol.md), and checking every request against what the plugin was allowed. |
 | `src/ChatPagePlugins.cpp`, `src/PanelView.cpp` | What plugins add to a chat: the Plugins tab and its panels, commands, file actions, cards, events. |
 | `sdk/python/` | `aiconsole_plugin`, the library plugins' Python programs import, with a harness and `python3 -m aiconsole_plugin check`; `sdk/examples/` has a small plugin and a reference sandbox. |
