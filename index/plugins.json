@@ -33,6 +33,29 @@
           "size": 17203
         }
       ]
+    },
+    {
+      "id": "gavcs.notebook",
+      "name": "Notebook",
+      "description": "Writeups you and the model make together, kept across chats: text, code, pictures, video and files. The notebook tool server, a Notebook panel, /writeup and /jot.",
+      "author": "gavcs",
+      "license": "MIT",
+      "source": "https://github.com/gavcs/QwO-Notebook",
+      "reviewed": "2026-12-28",
+      "signers": [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ+DQiFYhISbEhbBq1JPUniiPHA1oPNYZAEp1DUUsCUr"
+      ],
+      "versions": [
+        {
+          "version": "0.1.0",
+          "api": "0.2",
+          "app": ">=0.1.0",
+          "url": "https://github.com/gavcs/QwO-Notebook/releases/download/v0.1.0/QwO-Notebook-0.1.0.tar.gz",
+          "sha256": "3171b0a252a0772325d1773de79ef5a57222c19d9956d1cb2cc9c29bb94c581b",
+          "size": 32286,
+          "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgn4NCIViEhJsSFsGrUk9SeKI8cD\nWg81hkASnUNRSwJSsAAAAKcXdvLXBsdWdpbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gt\nZWQyNTUxOQAAAEDD92Y1C7twKkb6mI7MioSk1rQGS6EtDx3+8y6REhGg1+KWBm8Y87kBW3\nWh2gKud5vKatvQkNpFiULr9ywCt7kP\n-----END SSH SIGNATURE-----\n"
+        }
+      ]
     }
   ]
 }
