@@ -31,17 +31,22 @@ Open a pull request that adds it to `plugins.json`:
 
 ## Signing
 
-Sign each release with your own SSH key (ed25519), so that QwO installs only
-what you signed, and later only updates signed by the same key:
+Sign each release with your own SSH key (ed25519). Then QwO installs only what
+you signed, and later updates it only if the same key signed it. One command
+builds the archive from the plugin's tag, signs it, checks it and writes this
+index:
 
 ```sh
-index/sign.sh plugin-1.2.0.tar.gz ~/.ssh/id_ed25519
+index/release-plugin.py ~/Downloads/aiconsole-reverse-engineering v0.3.0
 ```
 
-It prints the plugin's `signers` (put it in the plugin's entry once) and the
-version's `sha256`, `size` and `signature`. Sign the very file the `url` gives
-(download it from there first). A plugin whose entry lists `signers` installs
-only with a good signature; a version without one is refused.
+It then prints what's left: the `gh release` command and the commit of this
+file. The whole runbook, from making the key to publishing, is in
+[SIGNING.md](SIGNING.md).
+
+A plugin whose entry lists `signers` installs only with a good signature; a
+version without one is refused. To sign an archive you already have and only
+print the values, there's `index/sign.sh ARCHIVE [KEY]`.
 
 ## Withdrawing a version
 

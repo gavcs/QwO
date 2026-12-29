@@ -1,15 +1,18 @@
 #!/bin/sh
-# sign.sh — sign a plugin release for QwO's plugin index, with your own SSH key.
+# sign.sh — sign an archive you already have, for QwO's plugin index, with your own SSH key.
 #
 #   index/sign.sh ARCHIVE [KEY]
 #
-# ARCHIVE is the file the index lists as the version's `url` (download it from where the index
-# points, so it is byte for byte what QwO will get). KEY is your SSH private key (default
-# ~/.ssh/id_ed25519); it must be ed25519. Prints what goes in the index: the plugin's `signers`
-# line (once) and this version's `signature`, `sha256` and `size`. Nothing is sent anywhere.
+# For a release of your own plugin, use index/release-plugin.py instead: it builds the archive
+# from the tag, signs it, checks it and writes the index for you (index/SIGNING.md).
+#
+# This one is for an archive you have already: the file the index lists as the version's `url`
+# (download it from there, so it is byte for byte what QwO will get). KEY is your SSH private key
+# (default ~/.ssh/qwo-plugin-signing); it must be ed25519. Prints the plugin's `signers` line
+# (once) and this version's `signature`, `sha256` and `size`. Nothing is sent anywhere.
 set -eu
 archive="${1:?usage: index/sign.sh ARCHIVE [KEY]}"
-key="${2:-$HOME/.ssh/id_ed25519}"
+key="${2:-$HOME/.ssh/qwo-plugin-signing}"
 [ -f "$archive" ] || { echo "sign.sh: no such file: $archive" >&2; exit 1; }
 [ -f "$key.pub" ] || { echo "sign.sh: no public key next to $key ($key.pub)" >&2; exit 1; }
 case "$(cut -d' ' -f1 "$key.pub")" in
