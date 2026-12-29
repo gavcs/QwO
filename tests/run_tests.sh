@@ -267,6 +267,10 @@ if "$PYTHON" "$TESTS/display_checks.py" "$ROOT" "$TMP/display" > "$TMP/display_c
 then ok "$(grep -c '^  ok' "$TMP/display_checks.log") display checks (screenshots, the display job, its socket only yours)"
 else bad "display checks"; grep -E "FAILED|Error|error" "$TMP/display_checks.log" | head -10; fi
 
+echo "== plugin signing: one command builds, signs and lists a release =="
+if "$PYTHON" "$TESTS/sign_checks.py" "$ROOT" "$TMP/sign" > "$TMP/sign_checks.log" 2>&1
+then ok "$(grep -c '^  ok' "$TMP/sign_checks.log") signing checks (release built, signed and listed; wrong key, RSA key and wrong tag refused)"
+else bad "signing checks"; grep -E "FAILED|Error|error" "$TMP/sign_checks.log" | head -10; fi
 echo "== machines: this Mac and others over SSH, every action asked =="
 mkdir -p "$TMP/machines"
 if "$PYTHON" "$TESTS/machines_checks.py" "$ROOT" "$TMP/machines" > "$TMP/machines_checks.log" 2>&1

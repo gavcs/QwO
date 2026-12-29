@@ -6,7 +6,7 @@
     {
       "id": "gavcs.reverse-engineering",
       "name": "Reverse engineering",
-      "description": "A reverse-engineering workbench: Ghidra and HexStrike servers, a findings notebook kept across chats, Findings, Ghidra and Hex panels, /triage, /finding and /report, and a chat preset for analysing a binary.",
+      "description": "A reverse-engineering workbench: Ghidra and HexStrike servers, Ghidra and Hex panels, /triage, file actions for an attached binary, and a chat preset for analysing a binary.",
       "author": "gavcs",
       "license": "MIT",
       "source": "https://github.com/gavcs/QwO-Reverse-Engineering",

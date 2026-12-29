@@ -65,9 +65,9 @@ Offered on the start page (**Start from**) and in a new chat's empty state.
 
 ```json
 {"kind": "chat-preset", "version": 1, "id": "analyze",
- "title": "Analyze a binary", "description": "Ghidra tools, the Kali system, the findings notebook",
- "instructions": "You are helping reverse engineer a binary. Record each finding with the findings tool.",
- "servers": ["ghidra", "findings"], "run_code": true, "system": "kali",
+ "title": "Analyze a binary", "description": "Ghidra tools, the Kali system, a notebook for the writeup",
+ "instructions": "You are helping reverse engineer a binary. Write up what you find in the notebook as you go.",
+ "servers": ["ghidra", "notebook"], "run_code": true, "system": "kali",
  "message": "I've attached a binary: start with a triage."}
 ```
 
@@ -75,7 +75,7 @@ Offered on the start page (**Start from**) and in a new chat's empty state.
 |---|---|
 | `title`, `description` | As for a command. |
 | `instructions` | Given to the model with the chat's first message, as the app's note (4000). |
-| `servers` | MCP servers (by name) the chat starts with. One you haven't set up is set up from a plugin you have on that offers a `tool-server` by that name (the preset's own plugin first, then any other), and the start page says which; one no plugin offers is left out, said so. So a preset can use another plugin's server: this example's `findings` comes from the Findings notebook plugin. |
+| `servers` | MCP servers (by name) the chat starts with. One you haven't set up is set up from a plugin you have on that offers a `tool-server` by that name (the preset's own plugin first, then any other), and the start page says which; one no plugin offers is left out, said so. So a preset can use another plugin's server: this example's `notebook` comes from the Notebook plugin. |
 | `run_code` | Turns **Run code** on. |
 | `system` | The chat's sandbox system, if it exists and its switches are on. |
 | `message` | Put in the input box, for you to edit and send. |
