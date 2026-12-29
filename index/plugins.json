@@ -11,7 +11,19 @@
       "license": "MIT",
       "source": "https://github.com/gavcs/QwO-Reverse-Engineering",
       "reviewed": "2026-12-23",
+      "signers": [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ+DQiFYhISbEhbBq1JPUniiPHA1oPNYZAEp1DUUsCUr"
+      ],
       "versions": [
+        {
+          "version": "0.3.0",
+          "api": "0.2",
+          "app": ">=0.1.0",
+          "url": "https://github.com/gavcs/QwO-Reverse-Engineering/releases/download/v0.3.0/QwO-Reverse-Engineering-0.3.0.tar.gz",
+          "sha256": "54988bf0a17e91a4d9507e0eaf51c6b64a1cceb11d4242ad6da4b927fbec64ab",
+          "size": 12009,
+          "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgn4NCIViEhJsSFsGrUk9SeKI8cD\nWg81hkASnUNRSwJSsAAAAKcXdvLXBsdWdpbgAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gt\nZWQyNTUxOQAAAEBD7RhnLhuCMIsBOim6538OtPsVkvEDuFqw525R1txTiI1eO+d13XXjXT\n7Hq/RSBfPZvasbIkfZ1gJ9RUhJ8m4H\n-----END SSH SIGNATURE-----\n"
+        },
         {
           "version": "0.2.0",
           "api": "0.2",
