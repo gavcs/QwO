@@ -12,8 +12,23 @@ The releases ahead, in order. Each has its own living plan in this folder once w
 | 0.3.0 | The UI release: Settings in the main window, scaling, resizable sidebars, smooth transitions | [0.3.0.md](0.3.0.md) |
 | 0.3.1 | Projects: chats grouped around a folder, with instructions and notes every model shares, model switches that keep the thread, and the context inspector | [0.3.1.md](0.3.1.md) (proposed) |
 | 0.3.x / 0.4.0 | Plugin API 1.0; the Windows and macOS VM plugins | not started |
-| then | The backlog, and the ideas from the research below | see below |
-| 1.0.0 | A Linux version (Windows later) | [1.0.0.md](1.0.0.md) |
+| 0.4.x – 0.9.x | The backlog, and the ideas from the research below (all of them, before 1.0) | see below |
+| 1.0.0 | Everything above, and a Linux version (Windows later) | [1.0.0.md](1.0.0.md) |
+
+**1.0 is everything planned** (from you, 2026-12-28): the base work, the backlog, the research ideas
+below and Linux, all before 1.0.0. You'll start working on a project of your own with QwO once 1.0 is out.
+
+**Rough timeline** (2026-12-28; in working days, mostly waiting on your tries, and redone as releases land):
+
+| Release | Working days |
+|---|---|
+| 0.2.3: finish (your tries, pins in Settings, signing and publishing the plugins, release prep) | 2–3 |
+| 0.3.0: the UI release | 3–5 |
+| 0.3.1: Projects | 5–8 |
+| 0.4.0: Plugin API 1.0, the Windows and macOS VM plugins | 5–10 |
+| 0.4.x – 0.9.x: shadow-run undo, quota router and overnight queue, receipts, enforced scope, privacy zones, the rest of the backlog | 15–30 |
+| 1.0.0: Linux (needs a working Linux machine or VM to test on) | 5–8 |
+| **In all** | **about 35–65: around March 2027 at five days a week** |
 
 **Base work first** (from you, 2026-12-26): the releases up to 0.3.1 make the work easier to do (tools, machines, trust, the UI, projects). Features that start work by themselves (shadow-run approvals with snapshot undo, the overnight queue and quota routing) come in 0.4.0 or later, once the tools they rely on are in place.
 
