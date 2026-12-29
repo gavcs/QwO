@@ -285,26 +285,26 @@ void download(const Version &v, std::function<void(qint64, qint64)> progress,
     auto signer = std::make_shared<QString>();
     const auto check = [path, v, signer](QString *why) {
         if (plugins::sha256Of(path) != v.sha256) {
-            *why = QStringLiteral("the download's SHA-256 isn't the one the index lists: it was not installed");
+            *why = QStringLiteral("Its SHA-256 isn't the one the index lists.");
             QFile::remove(path);
             return false;
         }
         if (const QString bad = checkSignature(path, v, signer.get()); !bad.isEmpty()) {
-            *why = bad + QStringLiteral(": it was not installed");
+            *why = bad;
             QFile::remove(path);
             return false;
         }
         return true;
     };
     if (!allowedUrl(v.url)) {
-        done({}, QStringLiteral("not an address a plugin can be downloaded from: %1").arg(v.url), {});
+        done({}, QStringLiteral("%1 isn't an address a plugin can be downloaded from.").arg(v.url), {});
         return;
     }
     const QUrl u(v.url);
     if (u.isLocalFile()) {
         QString why;
         if (!QFile::copy(u.toLocalFile(), path))
-            why = QStringLiteral("can't read %1").arg(u.toLocalFile());
+            why = QStringLiteral("%1 can't be read.").arg(u.toLocalFile());
         else if (check(&why))
             why.clear();
         QTimer::singleShot(0, qApp, [done, path, why, signer] {
@@ -314,7 +314,7 @@ void download(const Version &v, std::function<void(qint64, qint64)> progress,
     }
     auto file = std::make_shared<QFile>(path);
     if (!file->open(QIODevice::WriteOnly)) {
-        done({}, QStringLiteral("can't write the download: %1").arg(file->errorString()), {});
+        done({}, QStringLiteral("The download can't be saved (%1).").arg(file->errorString()), {});
         return;
     }
     QNetworkReply *reply = net().get(request(u));
@@ -334,12 +334,12 @@ void download(const Version &v, std::function<void(qint64, qint64)> progress,
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         QString why;
         if (file->size() > plugins::MAX_PLUGIN_BYTES)
-            why = QStringLiteral("the download is larger than %1 MB").arg(plugins::MAX_PLUGIN_BYTES >> 20);
+            why = QStringLiteral("it's larger than %1 MB").arg(plugins::MAX_PLUGIN_BYTES >> 20);
         else if (reply->error() != QNetworkReply::NoError || status >= 400)
             why = status >= 400 ? QStringLiteral("HTTP %1").arg(status) : reply->errorString();
         if (!why.isEmpty()) {
             QFile::remove(path);
-            done({}, QStringLiteral("the download failed: %1").arg(why), {});
+            done({}, QStringLiteral("The download failed (%1).").arg(why), {});
             return;
         }
         if (!check(&why)) {
@@ -363,17 +363,17 @@ QString checkSignature(const QString &file, const Version &v, QString *signer) {
     if (v.signers.isEmpty())
         return {};                                 // an unsigned plugin: its SHA-256 is all there is
     if (v.signature.trimmed().isEmpty())
-        return QStringLiteral("its plugin is signed, but the index has no signature for this version");
+        return QStringLiteral("The plugin is signed, but the index has no signature for this version.");
     const QString tool = sshKeygen();
     if (tool.isEmpty())
-        return QStringLiteral("its signature can't be checked: this Mac has no ssh-keygen");
+        return QStringLiteral("This Mac has no ssh-keygen, so its signature can't be checked.");
     QTemporaryDir dir;
     if (!dir.isValid())
-        return QStringLiteral("its signature can't be checked (no temporary folder)");
+        return QStringLiteral("Its signature can't be checked (no temporary folder).");
     QFile allowed(dir.filePath(QStringLiteral("allowed_signers")));
     QFile sig(dir.filePath(QStringLiteral("download.sig")));
     if (!allowed.open(QIODevice::WriteOnly) || !sig.open(QIODevice::WriteOnly))
-        return QStringLiteral("its signature can't be checked (can't write a temporary file)");
+        return QStringLiteral("Its signature can't be checked (a temporary file can't be written).");
     for (const QString &k : v.signers)
         allowed.write(QStringLiteral("author %1\n").arg(k).toUtf8());
     allowed.close();
@@ -389,14 +389,14 @@ QString checkSignature(const QString &file, const Version &v, QString *signer) {
     if (!p.waitForFinished(15000)) {
         p.kill();
         p.waitForFinished(2000);
-        return QStringLiteral("its signature couldn't be checked (ssh-keygen didn't answer)");
+        return QStringLiteral("Its signature couldn't be checked (ssh-keygen didn't answer).");
     }
     const QString said = QString::fromUtf8(p.readAllStandardOutput() + p.readAllStandardError());
     static const QRegularExpression good(QStringLiteral("^Good \"qwo-plugin\" signature for author with \\S+ key (SHA256:\\S+)"),
                                          QRegularExpression::MultilineOption);
     const QRegularExpressionMatch m = good.match(said);
     if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0 || !m.hasMatch())
-        return QStringLiteral("its signature isn't good: it wasn't signed by the keys the index lists for it");
+        return QStringLiteral("Its signature doesn't match the key the index lists for it.");
     *signer = m.captured(1);
     return {};
 }
@@ -423,10 +423,9 @@ QString signerRefusal(const QString &id, const QString &newSigner) {
     if (had.isEmpty() || had == newSigner)
         return {};
     if (newSigner.isEmpty())
-        return QStringLiteral("this version isn't signed, but the one you have was signed with the key %1: it "
-                              "was not installed").arg(had);
-    return QStringLiteral("this version is signed with another key (%1) than the one you have (%2): it was not "
-                          "installed. If its author really changed keys, remove the plugin and install it again")
+        return QStringLiteral("This version isn't signed, but the one you have was signed with the key %1.").arg(had);
+    return QStringLiteral("This version is signed with another key (%1) than the one you have (%2). If its author "
+                          "really changed keys, remove the plugin and install it again.")
         .arg(newSigner, had);
 }
 

@@ -1787,10 +1787,17 @@ static void checkPluginIndex() {
         official.open(QIODevice::ReadOnly);
         QStringList p;
         const QList<pluginindex::Entry> listed = pluginindex::parse(official.readAll(), "official", &p);
-        check(p.isEmpty() && listed.size() == 1 && listed.first().id == "gavcs.reverse-engineering" &&
-                  listed.first().best() && listed.first().best()->api == "0.2" &&
+        QStringList ids;
+        bool allSigned = !listed.isEmpty();
+        for (const pluginindex::Entry &e : listed) {
+            ids << e.id;
+            allSigned = allSigned && !e.signers.isEmpty() && e.best() && !e.best()->signature.isEmpty() &&
+                        e.best()->api == "0.2";
+        }
+        check(p.isEmpty() && ids.contains("gavcs.reverse-engineering") && ids.contains("gavcs.notebook") && allSigned &&
                   pluginindex::indexes() == QStringList{pluginindex::officialIndex()},
-              "QwO's own index (index/plugins.json) lists the Reverse engineering plugin, and is the default");
+              "QwO's own index (index/plugins.json) lists the Reverse engineering and Notebook plugins, their newest "
+              "versions signed, and is the default");
     }
     check(pluginindex::setIndexes({QUrl::fromLocalFile(indexFile).toString()}, &why) &&
               !pluginindex::setIndexes({"http://example.com/i.json"}, &why),
@@ -1930,7 +1937,7 @@ static void checkPluginIndex() {
             waitFor([&] {
                 if (stamp() != before && !stamp().isEmpty())
                     said = QStringLiteral("Installed");
-                else if (state->text().contains(": "))
+                else if (state->text().contains("wasn't installed") || state->text().contains("Not installed"))
                     said = state->text();
                 return !said.isEmpty();
             }, 10000);
@@ -1945,7 +1952,9 @@ static void checkPluginIndex() {
               "and the key is remembered");
         QString unused;
         const QString forged = installWith(signedEntry({signedVersion("0.2.0", zip2, sigA1)}, {keyA}), &unused);
-        check(forged.contains("its signature isn't good"), "...a signature that isn't of the download is refused");
+        check(forged.contains("wasn't installed. Its signature doesn't match the key the index lists for it.") &&
+                  !forged.contains(": it"),
+              "...a signature that isn't of the download is refused, said in plain sentences");
         const QString missing = installWith(signedEntry({signedVersion("0.2.0", zip2, QString())}, {keyA}), &unused);
         check(missing.contains("the index has no signature for this version"),
               "...a version of a signed plugin without a signature is refused");
@@ -1953,7 +1962,7 @@ static void checkPluginIndex() {
         const QString unsignedNow = installWith(signedEntry({signedVersion("0.2.0", zip2, QString())}, {}), &unused);
         plugins::Plugin p;
         plugins::find("tester.indexed", &p);
-        check(otherKey.contains("signed with another key") && unsignedNow.contains("this version isn't signed") &&
+        check(otherKey.contains("signed with another key") && unsignedNow.contains("This version isn't signed") &&
                   p.m.version == "0.1.0",
               "...an update signed with another key than the one you have, or not signed, is refused");
         const QString update = installWith(signedEntry({signedVersion("0.2.0", zip2, sigA2)}, {keyA}), &unused);

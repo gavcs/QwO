@@ -4,7 +4,8 @@
 #   2. git tag v<version> && git push origin v<version>
 #   3. This runs the tests, builds the universal app and its Python runtime, and makes a draft
 #      release "QwO <version>" with the DMG, the runtime and their SHA-256s.
-#   4. On GitHub (Releases), write the description in place of the placeholder and Publish.
+#   4. On GitHub (Releases), write the description in place of its first line ("✏️ Replace this
+#      line with what's new…", shown as it is, not hidden) and Publish.
 #      Nothing is public until then; a release published with the placeholder still in it is
 #      put back to draft (release-check.yml).
 #
@@ -128,7 +129,7 @@ jobs:
           cat SHA256SUMS
           previous="$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)"
           {
-            echo "<!-- QWO-RELEASE-NOTES: write what's new in place of this line, then Publish. -->"
+            echo "✏️ Replace this line with what's new in ${TAG#v}, then Publish."
             echo
             echo "## Install"
             echo

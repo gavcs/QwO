@@ -92,7 +92,7 @@ QString sshKeygen();                    // the system's ssh-keygen ("" if none)
 // The key a plugin was installed with ("" = unsigned or not known), and remembering it.
 QString signerOf(const QString &id);
 bool rememberSigner(const QString &id, const QString &fingerprint, QString *error);
-// Why an update can't be installed because of who signed it ("" = it can).
+// Why an update can't be installed because of who signed it, as a sentence ("" = it can).
 QString signerRefusal(const QString &id, const QString &newSigner);
 
 // Installed plugins whose installed version an index withdrew, not yet said.

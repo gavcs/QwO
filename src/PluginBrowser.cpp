@@ -205,7 +205,7 @@ void PluginBrowser::install(const pluginindex::Entry &e) {
             if (!refused.isEmpty())
                 QFile::remove(file);
             if (!error.isEmpty() || !refused.isEmpty()) {
-                self->m_state->setText(QStringLiteral("%1: %2").arg(e.name, error.isEmpty() ? refused : error));
+                self->m_state->setText(QStringLiteral("%1 wasn't installed. %2").arg(e.name, error.isEmpty() ? refused : error));
                 self->showDetails();
                 return;
             }

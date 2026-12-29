@@ -83,6 +83,11 @@ INDEX_DIR.mkdir(parents=True, exist_ok=True)
 INDEX = INDEX_DIR / "plugins.json"
 base = json.loads(REAL_INDEX.read_text())
 base["plugins"] = [p for p in base["plugins"] if p.get("id") == PID]
+# The entry as it was before anything was signed (the real one changes with each release): no
+# signers, only its unsigned versions.
+base["plugins"][0].pop("signers", None)
+base["plugins"][0]["versions"] = [v for v in base["plugins"][0]["versions"] if not v.get("signature")]
+assert base["plugins"][0]["versions"], "the real index has no unsigned version of the plugin to start from"
 base["plugins"].append({
     "id": "someone.other", "name": "Other", "description": "Another plugin, to be left alone.",
     "author": "someone", "license": "MIT", "source": "https://github.com/someone/other", "reviewed": "2026-01-01",

@@ -22,9 +22,10 @@ jobs:
         run: |
           # What is left once the parts the workflow wrote (install steps, commits, checksums) are taken out.
           written="$(printf '%s' "$BODY" | sed -e '/^## Install/,$d' | tr -d '[:space:]')"
-          if printf '%s' "$BODY" | grep -q 'QWO-RELEASE-NOTES' || [ -z "$written" ]; then
+          # (The placeholder is the draft's first line; QWO-RELEASE-NOTES was its hidden form before 0.2.3.)
+          if printf '%s' "$BODY" | grep -qE "Replace this line with what's new|QWO-RELEASE-NOTES" || [ -z "$written" ]; then
             gh release edit "$TAG" --repo "$REPO" --draft=true
-            echo "::error::$TAG was published without a description: it is a draft again. Write what's new in place of the placeholder, then Publish."
+            echo "::error::$TAG was published without a description: it is a draft again. Write what's new in place of its first line (✏️ Replace this line…), then Publish."
             exit 1
           fi
           echo "$TAG has a description: published."
