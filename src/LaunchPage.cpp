@@ -891,6 +891,7 @@ void LaunchPage::layoutToolRows() {
             label->setText(label->text() + QStringLiteral(" ◆"));
             label->setToolTip(label->toolTip() + QStringLiteral("\nUses the %1 plugin (◆).").arg(plugin));
         }
+        label->setToolTip(label->toolTip() + '\n' + pins::describe(pins::pinOf(name)));
 
         // Where it runs, in a word ("Local", "Remote"): the rest of a location's
         // label ("Local · Ghidra on this Mac") repeats the name, so it is in the tooltip.

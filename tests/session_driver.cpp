@@ -36,6 +36,7 @@
 #include "LaunchPage.h"
 #include "MainWindow.h"
 #include "McpPins.h"
+#include "ServerDialog.h"
 #include "McpServers.h"
 #include "MarkdownInput.h"
 #include "ProcessPage.h"
@@ -1639,6 +1640,37 @@ static void checkPinning() {
     if (third.second)
         third.second->deleteLater();          // (never asked: it stops looking)
     QFile::remove(file2);
+
+    // A server's pin, shown in its Edit dialog (and its start-page tooltip), with Forget pin.
+    const QString shownPinned = pins::describe(pins::pinOf("pinme"));
+    {
+        QFile f(pins::pendingDir() + "/pinme.json");            // (kept blocked: not asked about)
+        f.open(QIODevice::WriteOnly);
+        f.write(R"({"server": "pinme", "declined": true, "digest": "d-x", "tools": {}})");
+    }
+    const QString shownBlocked = pins::describe(pins::pinOf("pinme"));
+    check(shownPinned.startsWith("1 tool pinned since ") && !shownPinned.contains("⚠") &&
+              shownBlocked.contains("⚠ Its tools changed since, and you kept it blocked") &&
+              pins::describe(pins::pinOf("nobody")).startsWith("Not pinned yet"),
+          "pinning: a server's pin says how many tools, since when, and whether a change is blocked");
+    ServerConfig cfg;
+    cfg.name = "pinme";
+    ServerDialog dlg(cfg, {}, false, &window);
+    dlg.show();
+    auto *pinText = dlg.findChild<QLabel *>("pinText");
+    auto *forget = dlg.findChild<QPushButton *>("forgetPin");
+    const bool shownInDialog = pinText && pinText->text() == shownBlocked && forget && forget->isEnabled();
+    QString question;
+    auto yes = whenAsked([&](QWidget *d) { question = dialogText(d); clickButton(d, "Yes"); });
+    if (forget)
+        forget->click();
+    waitFor([&] { return *yes.first && !dialogNow(); }, 8000);
+    check(shownInDialog && question.contains("without asking") &&
+              !readJson(pins::pinsPath())["servers"].toObject().contains("pinme") &&
+              !QFile::exists(pins::pendingDir() + "/pinme.json") && pinText->text().startsWith("Not pinned yet") &&
+              !forget->isEnabled(),
+          "...the Edit dialog shows it; Forget pin (after saying it pins again without asking) clears the pin and "
+          "the blocked change");
 }
 
 static void checkPopups() {

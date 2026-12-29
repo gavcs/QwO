@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QString>
@@ -188,6 +189,54 @@ inline bool approve(const Change &c, QString *error = nullptr) {
     }, error);
     if (ok)
         QFile::remove(c.file);
+    return ok;
+}
+
+// A server's pin, as shown on the start page and in its Edit dialog.
+struct Pin {
+    bool pinned = false;
+    QDateTime since;       // when its tools were pinned (first use, or your last approval)
+    int tools = 0;
+    bool changed = false;  // its tools changed since: blocked, a request waiting
+    bool declined = false; // ...and you kept it blocked
+};
+
+inline Pin pinOf(const QString &server) {
+    Pin p;
+    QFile f(pinsPath());
+    if (f.open(QIODevice::ReadOnly)) {
+        const QJsonObject e = QJsonDocument::fromJson(f.readAll()).object().value("servers").toObject()
+                                  .value(server).toObject();
+        p.pinned = e.contains("tools");
+        p.since = QDateTime::fromString(e.value("pinned").toString(), Qt::ISODate);
+        p.tools = e.value("tools").toObject().size();
+    }
+    QFile w(pendingDir() + '/' + server + QStringLiteral(".json"));
+    if (p.pinned && w.open(QIODevice::ReadOnly)) {
+        p.changed = true;
+        p.declined = QJsonDocument::fromJson(w.readAll()).object().value("declined").toBool();
+    }
+    return p;
+}
+
+inline QString describe(const Pin &p) {
+    if (!p.pinned)
+        return QStringLiteral("Not pinned yet: its tools are pinned the first time a chat uses it.");
+    const QString since = p.since.isValid() ? QLocale().toString(p.since.toLocalTime(), QLocale::ShortFormat)
+                                            : QStringLiteral("an unknown time");
+    QString text = QStringLiteral("%1 tool%2 pinned since %3.").arg(p.tools).arg(p.tools == 1 ? "" : "s", since);
+    if (p.changed)
+        text += p.declined ? QStringLiteral(" ⚠ Its tools changed since, and you kept it blocked.")
+                           : QStringLiteral(" ⚠ Its tools changed since: blocked until you approve the change.");
+    return text;
+}
+
+// Forget the pin: the next time a chat uses the server (at once, in a chat using it now), its tools
+// are pinned as they are then, without asking. Any change waiting for your answer goes with it.
+inline bool forget(const QString &server, QString *error = nullptr) {
+    const bool ok = updatePins([&](QJsonObject &servers) { servers.remove(server); }, error);
+    if (ok)
+        QFile::remove(pendingDir() + '/' + server + QStringLiteral(".json"));
     return ok;
 }
 

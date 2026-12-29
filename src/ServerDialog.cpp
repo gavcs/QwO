@@ -1,5 +1,6 @@
 #include "ServerDialog.h"
 #include "Popup.h"
+#include "McpPins.h"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -229,6 +230,41 @@ ServerDialog::ServerDialog(const ServerConfig &server, const QStringList &takenN
     }
     top->addRow("Name:", m_name);
     top->addRow("Description:", m_description);
+    if (!isNew && !server.name.isEmpty()) {
+        // Its tool pin (MCP tool pinning: a chat gets its tools only as you approved them).
+        auto *pinRow = new QWidget;
+        auto *ph = new QHBoxLayout(pinRow);
+        ph->setContentsMargins(0, 0, 0, 0);
+        auto *pinText = new QLabel;
+        pinText->setObjectName("pinText");
+        pinText->setWordWrap(true);
+        pinText->setTextFormat(Qt::PlainText);
+        auto *forget = new QPushButton("Forget pin");
+        forget->setObjectName("forgetPin");
+        forget->setToolTip("Its tools are pinned again the next time a chat uses it, as they are then, without asking");
+        const QString name = server.name;
+        auto draw = [pinText, forget, name] {
+            const pins::Pin pin = pins::pinOf(name);
+            pinText->setText(pins::describe(pin));
+            forget->setEnabled(pin.pinned);
+        };
+        draw();
+        connect(forget, &QPushButton::clicked, this, [this, name, draw] {
+            if (popup::question(this, "Forget pin",
+                                QStringLiteral("Forget the tools pinned for \"%1\"?\n\nThe next chat that uses it (or one "
+                                               "using it now, at once) pins its tools as they are then, without "
+                                               "asking. Do this only if you trust the server as it is now.").arg(name))
+                != QMessageBox::Yes)
+                return;
+            QString why;
+            if (!pins::forget(name, &why))
+                popup::warning(this, "Forget pin", QStringLiteral("Couldn't change the pins: %1").arg(why));
+            draw();
+        });
+        ph->addWidget(pinText, 1);
+        ph->addWidget(forget, 0, Qt::AlignTop);
+        top->addRow("Tools pinned:", pinRow);
+    }
 
     m_tabs = new QTabWidget;
     auto *addLoc    = new QPushButton("Add location");
