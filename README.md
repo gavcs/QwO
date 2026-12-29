@@ -611,7 +611,8 @@ a run of its own, in its own sandbox, with only what you allow it.
 **Machines.** Outside the sandbox, a chat can also work on real machines:
 this Mac, and others over SSH (a Windows one too, over its own OpenSSH
 server, in PowerShell). You add them on the Chat tab (**Machines → Add a
-machine…**: This Mac, a host from your SSH config, or any `user@host`); the
+machine…**: This Mac, a host from your SSH config, or another one, given as
+its address, user and port, or in one line, with a key file if you like); the
 model can't add one. Its tools (`run_command`, `read_file`, `write_file`,
 `list_processes`, `stop_process`, `copy_file`) run on the machine itself, as
 your account there, and every action asks first, on a card marked **⚠ On
@@ -619,11 +620,14 @@ your account there, and every action asks first, on a card marked **⚠ On
 Deny. Allow all and danger mode never cover a machine. SSH is your own `ssh`:
 your keys, agent and `~/.ssh/config` sign in (QwO never reads a key), with no
 password prompt and only host keys you already trust, one connection per machine
-kept for 10 minutes. For a machine that takes a password, or one whose host key
-you haven't checked yet, click **Sign in** on its row: Terminal opens and `ssh`
-itself asks (QwO and the model never see the password), and the connection it
-opens, kept in `/tmp/qwo-ssh-<uid>` (yours alone) for 4 hours after its last
-use, is the one the tools use. When you add or remove a machine, the model is
+kept for 10 minutes. For a machine that takes a password, type it in the form,
+or click **Sign in** on its row (**In Terminal…**, where `ssh` itself asks, or
+**With a password…**). A password you type in QwO goes to `ssh` once, through
+a socket only you can open, and isn't kept; tick **Remember it in the
+Keychain** to have it kept there (never in QwO's files), once a sign-in with it
+worked. A host key this Mac hasn't met is shown with its fingerprint first, to
+trust or not. The connection a sign-in opens, kept in `/tmp/qwo-ssh-<uid>`
+(yours alone) for 4 hours after its last use, is the one the tools use. When you add or remove a machine, the model is
 told with your next message. A machine's shell
 keeps its folder and exported variables between commands. Every action is
 logged in the chat's `machines.jsonl`. WinRM isn't there yet (it needs a

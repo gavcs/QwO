@@ -10,6 +10,7 @@ remote home), and a thread stands in for the app, answering the approval request
 import json
 import os
 import sys
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -49,6 +50,8 @@ mm.MACHINES_FILE.write_text(json.dumps([
     {"name": "new-box", "transport": "ssh", "host": "stranger"},
     {"name": "keyless", "transport": "ssh", "host": "me@locked"},
     {"name": "porty", "transport": "ssh", "host": "me@build-box:2222"},
+    {"name": "keyed", "transport": "ssh", "host": "me@build-box", "key": "~/.ssh/lab_key"},
+    {"name": "remembered", "transport": "ssh", "host": "me@pw-box:2200", "keychain": True},
     {"name": "bad", "transport": "ssh", "host": "-oProxyCommand=touch /tmp/x"}]))
 
 # The app, standing in: answers each request as told, and keeps what it saw.
@@ -144,6 +147,37 @@ check("on-a-port" in out and call[call.index("--") + 1] == "ssh://me@build-box:2
       mm.destination("me@box") == "me@box" and mm.destination("fe80::1") == "fe80::1" and
       mm.destination("[fe80::1]:2200") == "ssh://[fe80::1]:2200",
       "a machine on another port (user@host:port) is reached there, as ssh://user@host:port")
+answers.append("allow")
+mm.run_command("keyed", "true")
+call = [json.loads(x) for x in open(TMP / "ssh.jsonl")][-1]
+check(call[call.index("-i") + 1] == os.path.expanduser("~/.ssh/lab_key") and "IdentitiesOnly=yes" in call
+      and "BatchMode=yes" in call,
+      "a machine with a key file: ssh is given its path (only that key), still with no password prompt")
+# A password you asked QwO to remember: ssh asks machine_askpass.sh, which reads it from the store.
+import hashlib
+SECRETS = TMP / "secrets"
+SECRETS.mkdir(exist_ok=True)
+os.environ["AI_CONSOLE_SECRETS_DIR"] = str(SECRETS)
+(SECRETS / hashlib.sha256(b"ssh://me@pw-box:2200").hexdigest()).write_text("s3cret-pw")
+os.environ["FAKE_SSH_PASSWORD"] = "s3cret-pw"
+answers.append("allow")
+out = mm.run_command("remembered", "echo signed-in-by-password")
+call = [json.loads(x) for x in open(TMP / "ssh.jsonl")][-1]
+check("signed-in-by-password" in out and "BatchMode=no" in call and "StrictHostKeyChecking=yes" in call
+      and "NumberOfPasswordPrompts=1" in call and not any("s3cret" in c for c in call),
+      "a remembered password: ssh asks for it (machine_askpass.sh, from the store), never on a command line, "
+      "host keys only as already trusted")
+os.environ["FAKE_SSH_PASSWORD"] = "another"
+answers.append("allow")
+out = mm.run_command("remembered", "true")
+check("couldn't sign in over SSH" in out, "...a wrong one is a refused sign-in, said so")
+askpass = Path(mm.__file__).resolve().parent / "machine_askpass.sh"
+env = dict(os.environ, QWO_ASKPASS_ACCOUNT="ssh://me@pw-box:2200")
+q1 = subprocess.run([str(askpass), "Are you sure you want to continue connecting (yes/no/[fingerprint])?"],
+                    capture_output=True, text=True, env=env)
+q2 = subprocess.run([str(askpass), "me@pw-box's password: "], capture_output=True, text=True, env=env)
+check(q1.returncode != 0 and q1.stdout == "" and q2.stdout == "s3cret-pw",
+      "...and the askpass answers only a password prompt, never a host key's question")
 check("never by running ssh" in mm.mcp.instructions and "don't run ssh from this-mac" in (mm.run_command.__doc__ or ""),
       "the model is told to reach a machine by its name, not by ssh on this Mac")
 n2 = len(seen)

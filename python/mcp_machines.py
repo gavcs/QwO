@@ -93,6 +93,9 @@ def machines() -> list[dict]:
             host = str(m.get("host", "")).strip()
             if m["transport"] == "ssh" and (not host or host.startswith("-") or any(c.isspace() for c in host)):
                 continue                      # (not a destination: an option for ssh, say)
+            key = m.get("key")
+            if key is not None and (not isinstance(key, str) or not key.strip() or "\n" in key or key.startswith("-")):
+                continue                      # (a key file is a path, nothing else)
             out.append(m)
     return out
 
@@ -129,8 +132,24 @@ def ssh_base(m: dict) -> list[str]:
     host = destination(m["host"])
     if host.startswith("-") or any(c.isspace() for c in host):
         raise ValueError(f"not an SSH destination: {host!r}")
-    return [SSH, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ControlMaster=auto",
+    # A password you asked QwO to remember: ssh asks machine_askpass.sh for it (never on a command
+    # line); else no password prompt at all (BatchMode). Host keys only as you already trust them.
+    auth = (["-o", "BatchMode=no", "-o", "NumberOfPasswordPrompts=1", "-o", "StrictHostKeyChecking=yes"]
+            if m.get("keychain") else ["-o", "BatchMode=yes"])
+    key = (["-i", os.path.expanduser(m["key"]), "-o", "IdentitiesOnly=yes"] if m.get("key") else [])
+    return [SSH, *auth, *key, "-o", "ConnectTimeout=15", "-o", "ControlMaster=auto",
             "-o", f"ControlPath={CONTROL_DIR}/%C", "-o", "ControlPersist=600", "-T", "--", host]
+
+
+def ssh_env(m: dict) -> dict | None:
+    """The environment ssh runs in: for a remembered password, where it asks for it."""
+    if m["transport"] != "ssh" or not m.get("keychain"):
+        return None
+    env = dict(os.environ)
+    env.update({"SSH_ASKPASS": str(Path(__file__).resolve().parent / "machine_askpass.sh"),
+                "SSH_ASKPASS_REQUIRE": "force", "QWO_ASKPASS_ACCOUNT": destination(m["host"])})
+    env.setdefault("DISPLAY", "none")
+    return env
 
 
 def _note_theirs(m: dict) -> None:
@@ -163,7 +182,7 @@ def run_on(m: dict, script: str, *, timeout: float, stdin: bytes | None = None) 
         cmd = cmd[:-1] + ["-c", shlex.quote(script)] if m["transport"] == "ssh" else ["/bin/bash", "-c", script]
         data = stdin
     try:
-        p = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout,
+        p = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, env=ssh_env(m),
                            cwd=str(Path.home()) if m["transport"] == "local" else None)
         return p.returncode, p.stdout, p.stderr, False
     except subprocess.TimeoutExpired as e:

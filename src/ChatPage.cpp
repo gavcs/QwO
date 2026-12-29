@@ -61,6 +61,9 @@
 #include "History.h"
 #include "Contributions.h"
 #include "McpServers.h"
+#include "MachineForm.h"
+#include "MachineSecrets.h"
+#include "MachineSignIn.h"
 #include "PluginHost.h"
 #include "MessageView.h"
 #include "Style.h"
@@ -4120,9 +4123,12 @@ void ChatPage::drawMachines() {
         const QString name = m.value("name").toString();
         const QString how = m.value("transport").toString() == QLatin1String("local")
                                 ? QStringLiteral("this Mac, as you")
-                                : QStringLiteral("%1 over SSH%2").arg(m.value("host").toString(),
+                                : QStringLiteral("%1 over SSH%2%3%4").arg(m.value("host").toString(),
                                                                        m.value("shell").toString() == QLatin1String("powershell")
-                                                                           ? QStringLiteral(" (Windows, PowerShell)") : QString());
+                                                                           ? QStringLiteral(" (Windows, PowerShell)") : QString(),
+                                                                       m.contains("key") ? QStringLiteral(" · a key file") : QString(),
+                                                                       m.value("keychain").toBool()
+                                                                           ? QStringLiteral(" · password in the Keychain") : QString());
         auto *row = new QWidget;
         row->setObjectName("machineRow");
         auto *h = new QHBoxLayout(row);
@@ -4135,11 +4141,24 @@ void ChatPage::drawMachines() {
         if (m.value("transport").toString() == QLatin1String("ssh")) {
             auto *signIn = new QPushButton(QStringLiteral("Sign in"));
             signIn->setObjectName("signInMachine");
-            signIn->setToolTip("For a machine that takes a password, or a host key you haven't checked yet: opens "
-                               "Terminal, where you type the password into ssh itself (QwO and the model never see "
-                               "it). The chat then uses that connection, for 4 hours after it was last used.");
+            signIn->setToolTip("For a machine that takes a password, or a host key you haven't checked yet. The chat "
+                               "then uses that connection, for 4 hours after it was last used.");
+            auto *how = new QMenu(signIn);
+            how->setToolTipsVisible(true);
+            QAction *inTerminal = how->addAction("In Terminal…");
+            inTerminal->setToolTip("ssh asks for the password there, and to check a new host key");
+            QAction *withPassword = how->addAction("With a password…");
+            withPassword->setToolTip("You type it here; it goes to ssh once and isn't kept (unless you ask for the Keychain)");
             const QString host = m.value("host").toString();
-            connect(signIn, &QPushButton::clicked, this, [this, name, host] { signInMachine(name, host); });
+            connect(inTerminal, &QAction::triggered, this, [this, name, host] { signInMachine(name, host); });
+            connect(withPassword, &QAction::triggered, this, [this, name] {
+                bool ok = false;
+                const QString pw = QInputDialog::getText(this, "Sign in", QStringLiteral("The password for %1:").arg(name),
+                                                         QLineEdit::Password, QString(), &ok);
+                if (ok && !pw.isEmpty())
+                    passwordSignIn(name, pw, false);
+            });
+            signIn->setMenu(how);
             h->addWidget(signIn, 0, Qt::AlignTop);
         }
         auto *remove = new QToolButton;
@@ -4149,9 +4168,12 @@ void ChatPage::drawMachines() {
         remove->setToolTip(QStringLiteral("Take %1 out of this chat").arg(name));
         connect(remove, &QToolButton::clicked, this, [this, name] {
             QJsonArray kept;
-            for (const QJsonValue &x : machines())
+            for (const QJsonValue &x : machines()) {
                 if (x.toObject().value("name").toString() != name)
                     kept.append(x);
+                else if (x.toObject().value("keychain").toBool())
+                    secrets::forget(commands::sshDestination(x.toObject().value("host").toString()));
+            }
             setMachines(kept);
         });
         h->addWidget(remove, 0, Qt::AlignTop);
@@ -4179,7 +4201,11 @@ void ChatPage::signInMachine(const QString &name, const QString &host) {
         popup::warning(this, "Sign in", QStringLiteral("Couldn't write %1.").arg(path));
         return;
     }
-    f.write(commands::sshSignInScript(name, host, dir).toUtf8());
+    QString key;
+    for (const QJsonValue &x : machines())
+        if (x.toObject().value("name").toString() == name)
+            key = x.toObject().value("key").toString();
+    f.write(commands::sshSignInScript(name, host, dir, key).toUtf8());
     f.close();
     f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     const QString terminal = qEnvironmentVariable("AI_CONSOLE_TERMINAL");   // (tests: a stand-in)
@@ -4188,13 +4214,79 @@ void ChatPage::signInMachine(const QString &name, const QString &host) {
         popup::warning(this, "Sign in", "Couldn't open Terminal.");
 }
 
+// Signs in to one of the chat's machines with a password you typed (machines::signInWithPassword):
+// the connection the machines tools then use. A host key this Mac hasn't met is shown for you to
+// check first. Remembered in the Keychain, if you asked, only once the sign-in worked.
+void ChatPage::passwordSignIn(const QString &name, QString password, bool remember, bool retried) {
+    QJsonObject m;
+    for (const QJsonValue &x : machines())
+        if (x.toObject().value("name").toString() == name)
+            m = x.toObject();
+    if (m.isEmpty())
+        return;
+    const QString dest = commands::sshDestination(m.value("host").toString());
+    QPointer<ChatPage> self(this);
+    machines::signInWithPassword(this, dest, m.value("key").toString(), password,
+                                 [self, name, dest, password, remember, retried](const machines::SignInResult &r) {
+        if (!self)
+            return;
+        if (r.ok) {
+            QString note = QStringLiteral("Signed in to %1. The chat can work on it now; the connection stays open "
+                                          "for 4 hours after it was last used.").arg(name);
+            if (remember) {
+                QString why;
+                if (secrets::save(dest, password, &why)) {
+                    QJsonArray list = self->machines();
+                    for (int i = 0; i < list.size(); ++i)
+                        if (list.at(i).toObject().value("name").toString() == name) {
+                            QJsonObject o = list.at(i).toObject();
+                            o["keychain"] = true;
+                            list[i] = o;
+                        }
+                    self->setMachines(list);
+                    note += " Its password is in your Keychain, for when it signs in again.";
+                } else {
+                    note += QStringLiteral(" Its password couldn't be put in the Keychain (%1).").arg(why);
+                }
+            }
+            popup::information(self, "Signed in", note);
+            return;
+        }
+        if (r.unknownHostKey && !retried) {
+            const machines::HostKeys keys = machines::hostKeys(dest);
+            if (keys.lines.isEmpty()) {
+                popup::warning(self, "Not signed in",
+                               QStringLiteral("This Mac doesn't know %1's host key, and couldn't read it (%2). Use "
+                                              "Sign in → In Terminal to check it there.").arg(name, keys.why));
+                return;
+            }
+            const int answer = popup::choose(
+                self, QStringLiteral("A machine this Mac hasn't met"),
+                QStringLiteral("This Mac hasn't connected to %1 before. Its host key:\n\n%2\n\nIf that's the key you "
+                               "expect (from the machine itself, or whoever runs it), trust it and sign in. If it "
+                               "isn't, someone may be in between: don't.").arg(name, keys.fingerprints.join('\n')),
+                {"Trust it and sign in", "Cancel"}, popup::Choice{1, 1});
+            if (answer != 0)
+                return;
+            QString why;
+            if (!machines::trust(keys, &why)) {
+                popup::warning(self, "Not signed in", QStringLiteral("Couldn't add its key to known_hosts: %1").arg(why));
+                return;
+            }
+            self->passwordSignIn(name, password, remember, true);
+            return;
+        }
+        popup::warning(self, "Not signed in", QStringLiteral("%1: %2").arg(name, r.why));
+    });
+}
+
 void ChatPage::addMachineMenu() {
     QMenu menu(this);
     const QJsonArray have = machines();
     QStringList names;
     for (const QJsonValue &x : have)
         names << x.toObject().value("name").toString();
-    const auto add = [this, have, names](QJsonObject m) {
+    const auto add = [this, have, names](QJsonObject m) -> QString {
         // A name the model uses for it: from its host, unique in the chat.
         QString base = m.value("name").toString().toLower();
         base.replace(QRegularExpression(QStringLiteral("[^a-z0-9.-]+")), QStringLiteral("-"));
@@ -4206,6 +4298,7 @@ void ChatPage::addMachineMenu() {
         QJsonArray list = have;
         list.append(m);
         setMachines(list);
+        return name;
     };
     QAction *mac = menu.addAction("This Mac (as you)");
     mac->setEnabled(std::none_of(have.begin(), have.end(), [](const QJsonValue &x) {
@@ -4220,26 +4313,12 @@ void ChatPage::addMachineMenu() {
                     [add, host] { add({{"name", host}, {"transport", "ssh"}, {"host", host}}); });
     }
     const auto ask = [this, add](bool win) {
-        bool ok = false;
-        const QString host = QInputDialog::getText(
-            this, win ? "A Windows machine over SSH" : "A machine over SSH",
-            win ? "Its SSH destination (user@host, user@host:port, or a name from your SSH config). Windows 10 "
-                  "and later have an OpenSSH server you can turn on; its commands run in PowerShell."
-                : "Its SSH destination (user@host, user@host:port, or a name from your SSH config). Your own ssh "
-                  "signs in: your keys and agent, or Sign in on its row for one that takes a password.",
-            QLineEdit::Normal, QString(), &ok).trimmed();
-        static const QRegularExpression dest(QStringLiteral("^(ssh://)?[A-Za-z0-9._@\\[\\]:%-]+$"));
-        if (!ok || host.isEmpty())
+        MachineFormResult r;
+        if (!askMachine(this, win, &r))
             return;
-        if (host.startsWith('-') || !dest.match(host).hasMatch()) {
-            popup::warning(this, "Machines", QStringLiteral("“%1” isn't an SSH destination.").arg(host));
-            return;
-        }
-        const QString bare = host.startsWith(QLatin1String("ssh://")) ? host.mid(6) : host;
-        QJsonObject m{{"name", bare.section('@', -1)}, {"transport", "ssh"}, {"host", commands::sshDestination(bare)}};
-        if (win)
-            m["shell"] = "powershell";
-        add(m);
+        const QString name = add(r.machine);
+        if (!r.password.isEmpty())
+            passwordSignIn(name, r.password, r.remember);
     };
     connect(menu.addAction("Another machine over SSH…"), &QAction::triggered, this, [ask] { ask(false); });
     connect(menu.addAction("A Windows machine over SSH…"), &QAction::triggered, this, [ask] { ask(true); });

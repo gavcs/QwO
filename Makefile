@@ -48,7 +48,8 @@ CXXFLAGS := -std=c++17 -fPIC -Wall $(TARGET_FLAGS) $(EXTRA_DEFINES) -include $(I
 # crashes at runtime.
 DEPFLAGS := -MMD -MP
 LDFLAGS  := $(TARGET_FLAGS) -Wl,-headerpad_max_install_names -F$(QT_LIBS) -Wl,-rpath,$(QT_LIBS) \
-            -framework QtWidgets -framework QtGui -framework QtNetwork -framework QtCore
+            -framework QtWidgets -framework QtGui -framework QtNetwork -framework QtCore \
+            -framework Security -framework CoreFoundation
 
 # The flags the objects in OBJ_DIR were compiled with. The file is rewritten
 # only when they change (another Qt, ARCHS, MACOS_MIN or EXTRA_DEFINES), and

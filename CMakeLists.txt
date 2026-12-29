@@ -13,3 +13,7 @@ file(GLOB HEADERS CONFIGURE_DEPENDS include/*.h)
 add_executable(ai_console ${SOURCES} ${HEADERS})
 target_include_directories(ai_console PRIVATE include)
 target_link_libraries(ai_console PRIVATE Qt6::Widgets Qt6::Network)
+if(APPLE)
+    # Machines' remembered passwords live in the Keychain (src/MachineSecrets.cpp).
+    target_link_libraries(ai_console PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()

@@ -706,13 +706,14 @@ inline QString sshDestination(const QString &address) {
 // Signing in to an SSH machine from Terminal, for one that takes a password: you type it into ssh
 // itself (QwO and the model never see it). The connection it opens is kept in sshControlDir() for
 // 4 hours after its last use, and the machines tools use it. Also where you check a new host key.
-inline QString sshSignInScript(const QString &name, const QString &host, const QString &controlDir) {
+inline QString sshSignInScript(const QString &name, const QString &host, const QString &controlDir,
+                               const QString &key = QString()) {
     auto q = [](QString t) { return QStringLiteral("'") + t.replace(QStringLiteral("'"), QStringLiteral("'\\''")) + QStringLiteral("'"); };
     return QStringLiteral(
                "#!/bin/bash\n"
                "rm -f -- \"$0\"\n"
                "printf '%s\\n' %1 'Type the password when ssh asks for it: only ssh sees it, not QwO or the model.' ''\n"
-               "if ssh -o ControlMaster=auto -o %2 -o ControlPersist=4h -T -- %3 exit; then\n"
+               "if ssh -o ControlMaster=auto -o %2 -o ControlPersist=4h%5 -T -- %3 exit; then\n"
                "  printf '\\n%s\\n' %4\n"
                "else\n"
                "  printf '\\n%s\\n' 'Not signed in. You can close this window and try again from the chat.'\n"
@@ -720,7 +721,9 @@ inline QString sshSignInScript(const QString &name, const QString &host, const Q
         .arg(q(QStringLiteral("QwO: signing in to %1 (%2).").arg(name, host)),
              q(QStringLiteral("ControlPath=%1/%C").arg(controlDir)), q(sshDestination(host)),
              q(QStringLiteral("Signed in: the chat can work on %1 now. The connection stays open for 4 hours after "
-                              "it was last used. You can close this window.").arg(name)));
+                              "it was last used. You can close this window.").arg(name)),
+             key.trimmed().isEmpty() ? QString()
+                                     : QStringLiteral(" -i %1 -o IdentitiesOnly=yes").arg(q(key.trimmed())));
 }
 
 // The hosts named in ~/.ssh/config (no wildcards): only its Host lines are read.

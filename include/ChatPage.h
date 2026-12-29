@@ -121,6 +121,9 @@ public:
     // message, and starts its agent again when the first is added or the last removed.
     QJsonArray machines() const;
     void setMachines(const QJsonArray &list);
+    // Sign in to one of them with a password you typed (machines::signInWithPassword), checking a new host
+    // key with you first; remembered in the Keychain, if you asked, once it worked.
+    void passwordSignIn(const QString &name, QString password, bool remember, bool retried = false);
 
 signals:
     void backRequested();

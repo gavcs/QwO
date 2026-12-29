@@ -37,6 +37,8 @@
 #include "MainWindow.h"
 #include "McpPins.h"
 #include "ServerDialog.h"
+#include "MachineForm.h"
+#include "MachineSecrets.h"
 #include "McpServers.h"
 #include "MarkdownInput.h"
 #include "ProcessPage.h"
@@ -69,6 +71,7 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QProcess>
+#include <QSpinBox>
 #include <QClipboard>
 #include <QMimeData>
 #include <QTextCursor>
@@ -922,8 +925,13 @@ static void checkPluginHost() {
         qputenv("AI_CONSOLE_TERMINAL", stand.toUtf8());
         QList<QPushButton *> signIns = chat.findChildren<QPushButton *>("signInMachine");
         signIns.removeIf([](QPushButton *b) { return b->isHidden(); });
-        if (signIns.size() == 1)
-            signIns.first()->click();
+        QStringList ways;
+        if (signIns.size() == 1 && signIns.first()->menu())
+            for (QAction *a : signIns.first()->menu()->actions()) {
+                ways << a->text();
+                if (a->text() == "In Terminal…")
+                    a->trigger();
+            }
         QString script, seen;
         waitFor([&] {
             for (const QString &f : QDir(ctl).entryList({"sign-in-*.command"}))
@@ -950,6 +958,8 @@ static void checkPluginHost() {
         QFile gf(got);
         gf.open(QIODevice::ReadOnly);
         const QStringList args = QString::fromUtf8(gf.readAll()).split('\n', Qt::SkipEmptyParts);
+        check(ways == QStringList{"In Terminal…", "With a password…"},
+              "machines: an SSH machine's Sign in offers Terminal, or a password typed here");
         check(signIns.size() == 1 && opened && !QFile::exists(seen) && mine &&
                   args == QStringList{"-o", "ControlMaster=auto", "-o", "ControlPath=" + ctl + "/%C", "-o",
                                       "ControlPersist=4h", "-T", "--", "root@lab", "exit"} &&
@@ -964,6 +974,114 @@ static void checkPluginHost() {
               "machines: an address with a port (user@host:port) is given to ssh as ssh://user@host:port, Sign in too");
         qunsetenv("AI_CONSOLE_TERMINAL");
         qunsetenv("AI_CONSOLE_SSH_CONTROL_DIR");
+    }
+    {
+        // The SSH machine form (parts, a key, a password), and signing in with a typed password: it
+        // reaches ssh through its askpass once, is never written down, and goes in the Keychain only
+        // if asked, once it worked. A host key this Mac hasn't met is shown, to trust or not, first.
+        const QString base = paths::dataDir() + "/pw-signin";
+        QDir().mkpath(base + "/ctl");
+        QFile::setPermissions(base + "/ctl", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        const auto exe = [&](const QString &f, const QByteArray &text) {
+            write(f, text);
+            QFile::setPermissions(f, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        };
+        // A stand-in ssh: asks its askpass as ssh does; the host "newkey" only once its key is trusted.
+        exe(base + "/ssh", "#!/bin/sh\nfor a in \"$@\"; do dest=\"$prev\"; prev=\"$a\"; done\n"
+                           "case \"$dest\" in *newkey*) grep -q newkey \"$AI_CONSOLE_KNOWN_HOSTS\" 2>/dev/null || "
+                           "{ echo 'Host key verification failed.' >&2; exit 255; } ;; esac\n"
+                           "pw=$(\"$SSH_ASKPASS\" \"$dest's password: \")\n"
+                           "[ \"$pw\" = \"$FAKE_PASSWORD\" ] && exit 0\n"
+                           "echo 'Permission denied (password).' >&2; exit 255\n");
+        QProcess gen;
+        gen.start("ssh-keygen", {"-q", "-t", "ed25519", "-N", "", "-C", "", "-f", base + "/hk"});
+        gen.waitForFinished(10000);
+        QFile pubf(base + "/hk.pub");
+        pubf.open(QIODevice::ReadOnly);
+        const QStringList pub = QString::fromUtf8(pubf.readAll()).split(' ', Qt::SkipEmptyParts);
+        const QString hostKey = pub.value(0) + ' ' + pub.value(1);
+        exe(base + "/keyscan", ("#!/bin/sh\necho '[newkey.test]:2222 " + hostKey + "'\n").toUtf8());
+        QProcess fp;
+        fp.start("ssh-keygen", {"-lf", base + "/hk.pub"});
+        fp.waitForFinished(10000);
+        const QString fingerprint = QString::fromUtf8(fp.readAllStandardOutput()).split(' ').value(1);
+        qputenv("AI_CONSOLE_SSH", (base + "/ssh").toUtf8());
+        qputenv("AI_CONSOLE_SSH_KEYSCAN", (base + "/keyscan").toUtf8());
+        qputenv("AI_CONSOLE_SSH_CONTROL_DIR", (base + "/ctl").toUtf8());
+        qputenv("AI_CONSOLE_SECRETS_DIR", (base + "/secrets").toUtf8());
+        qputenv("AI_CONSOLE_KNOWN_HOSTS", (base + "/known_hosts").toUtf8());
+        qputenv("FAKE_PASSWORD", "right-one");
+        // The next popup (or dialog): what it said, and a button pressed.
+        const auto answerNext = [](const QString &button, QString *said) {
+            auto *poll = new QTimer;
+            QObject::connect(poll, &QTimer::timeout, [poll, button, said] {
+                if (QWidget *d = dialogNow()) {
+                    if (said)
+                        *said = dialogText(d);
+                    poll->stop();
+                    poll->deleteLater();
+                    clickButton(d, button);
+                }
+            });
+            poll->start(50);
+        };
+
+        MachineFormResult r;
+        QTimer::singleShot(300, [&] {
+            QWidget *d = QApplication::activeModalWidget();
+            if (!d)
+                return;
+            d->findChild<QLineEdit *>("machineAddress")->setText("newkey.test");
+            d->findChild<QLineEdit *>("machineUser")->setText("tester");
+            d->findChild<QSpinBox *>("machinePort")->setValue(2222);
+            d->findChild<QLineEdit *>("machineKey")->setText(base + "/hk");
+            d->findChild<QLineEdit *>("machinePassword")->setText("right-one");
+            d->findChild<QCheckBox *>("machineRemember")->setChecked(true);
+            d->findChild<QPushButton *>("machineAdd")->click();
+        });
+        const bool added = askMachine(&chat, false, &r);
+        check(added && r.machine["host"] == "ssh://tester@newkey.test:2222" && r.machine["name"] == "newkey.test" &&
+                  r.machine["key"] == QFileInfo(base + "/hk").absoluteFilePath() && r.password == "right-one" &&
+                  r.remember && !QJsonDocument(r.machine).toJson().contains("right-one"),
+              "machines: the SSH form makes user@address:port (as ssh://…), a key file's path, and holds the password "
+              "apart (not in the machine)");
+        chat.setMachines(QJsonArray{r.machine});
+        QString asked, done;
+        answerNext("Trust it and sign in", &asked);
+        chat.passwordSignIn("newkey.test", r.password, true);
+        waitFor([&] { return !asked.isEmpty(); }, 10000);
+        answerNext("OK", &done);
+        waitFor([&] { return !done.isEmpty(); }, 15000);
+        QFile kh(base + "/known_hosts");
+        kh.open(QIODevice::ReadOnly);
+        const QJsonArray saved = commands::chatMachines(messages);
+        QFile mjson(commands::machinesPaths(messages).machines);
+        mjson.open(QIODevice::ReadOnly);
+        const QByteArray mtext = mjson.readAll();
+        const QStringList left = QDir(base + "/ctl").entryList(QDir::Files | QDir::System | QDir::NoDotAndDotDot);
+        check(asked.contains("hasn't connected to newkey.test before") && asked.contains(fingerprint) &&
+                  QString::fromUtf8(kh.readAll()).contains("[newkey.test]:2222 " + hostKey) &&
+                  done.startsWith("Signed in to newkey.test") && done.contains("Keychain"),
+              "...a host key this Mac hasn't met is shown with its fingerprint, trusted only when you say so; then "
+              "signed in with the password");
+        check(secrets::has("ssh://tester@newkey.test:2222") && saved.first()["keychain"].toBool() &&
+                  !mtext.contains("right-one") && left.isEmpty(),
+              "...remembered (asked for) once it worked: in the store, the machine only marked so; the password "
+              "nowhere in QwO's files, and nothing left in the connection folder");
+        QString refused;
+        answerNext("OK", &refused);
+        chat.passwordSignIn("newkey.test", "wrong-one", false);
+        waitFor([&] { return !refused.isEmpty(); }, 15000);
+        check(refused.contains("isn't right"), "...a wrong password: not signed in, said so");
+        QList<QToolButton *> removes = chat.findChildren<QToolButton *>("removeMachine");
+        removes.removeIf([](QToolButton *b) { return b->isHidden(); });
+        if (removes.size() == 1)
+            removes.first()->click();
+        check(!secrets::has("ssh://tester@newkey.test:2222") && commands::chatMachines(messages).isEmpty(),
+              "...and taking the machine out of the chat takes its password out of the store");
+        for (const char *v : {"AI_CONSOLE_SSH", "AI_CONSOLE_SSH_KEYSCAN", "AI_CONSOLE_SSH_CONTROL_DIR",
+                              "AI_CONSOLE_SECRETS_DIR", "AI_CONSOLE_KNOWN_HOSTS", "FAKE_PASSWORD"})
+            qunsetenv(v);
     }
     chat.setMachines(QJsonArray());
     input->setPlainText("my half-typed message");

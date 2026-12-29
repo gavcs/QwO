@@ -7,7 +7,8 @@ Appends each call (its arguments) to $FAKE_SSH_LOG. The command is run the way s
 joined with spaces, by /bin/sh -c, in $FAKE_SSH_HOME (a folder standing in for the remote home). A
 host named "down" fails to connect (exit 255), "stranger" has a host key this Mac doesn't know, and
 "locked" refuses the sign-in (both exit 255, as ssh does). `-O check` says a connection is open if
-$FAKE_SSH_MASTERS has a file named for the host (you signed in from Terminal).
+$FAKE_SSH_MASTERS has a file named for the host (you signed in from Terminal). With a remembered
+password (SSH_ASKPASS, BatchMode=no) it asks the askpass, as ssh does, and wants $FAKE_SSH_PASSWORD.
 """
 import json
 import os
@@ -34,6 +35,12 @@ if host == "stranger":
     sys.stderr.write("No ED25519 host key is known for stranger and you have requested strict checking.\r\n"
                      "Host key verification failed.\r\n")
     sys.exit(255)
+if os.environ.get("SSH_ASKPASS") and "BatchMode=no" in args:
+    # A password to ask for (a remembered one): ssh asks its askpass, as the real one does.
+    asked = subprocess.run([os.environ["SSH_ASKPASS"], f"{host}'s password: "], capture_output=True, text=True)
+    if asked.stdout.strip() != os.environ.get("FAKE_SSH_PASSWORD", ""):
+        sys.stderr.write(f"{host}: Permission denied (password).\r\n")
+        sys.exit(255)
 if host.split("@")[-1] == "locked":
     sys.stderr.write("me@locked: Permission denied (publickey,password).\r\n")
     sys.exit(255)
